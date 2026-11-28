@@ -749,6 +749,12 @@ app.post('/api/posts/edit', async (req, res) => {
     if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
     upd.link = link || null;
   }
+    if (req.body.photos !== undefined) {
+    let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
+    photos = photos.filter(p => /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length < 2200000);
+    upd.photos = photos.length ? JSON.stringify(photos) : null;
+  }
+
   if (req.body.publishAt !== undefined) {
     const ts = parseInt(req.body.publishAt, 10) || 0;
     if (ts > Date.now()) {
