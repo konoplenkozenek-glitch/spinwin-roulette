@@ -41,23 +41,29 @@
   .rec-btn:active { transform:scale(.95); }
 
   .admin-bar {
-    max-width:960px; margin:12px auto 0; padding:8px 10px; border-radius:12px;
-    background:rgba(255,215,0,.07); border:1px solid rgba(255,215,0,.5);
+    max-width:960px; margin:12px auto 0; padding:10px; border-radius:14px;
+    background:rgba(23,15,6,.92); border:1px solid rgba(255,215,0,.5);
+    box-shadow:0 4px 20px rgba(0,0,0,.5);
+    position:sticky; top:8px; z-index:20; backdrop-filter:blur(6px);
   }
   .admin-line { display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:center; }
   .a-stat {
     background:#1a120b; border:1px solid rgba(255,215,0,.35); border-radius:8px;
-    padding:3px 8px; font-size:10px; white-space:nowrap;
+    padding:5px 10px; font-size:11px; white-space:nowrap;
   }
   .a-stat b { color:var(--gold); }
   .abtn {
-    padding:6px 10px; border:none; border-radius:8px; cursor:pointer;
-    font-family:'Unbounded',sans-serif; font-size:9px; font-weight:800;
-    white-space:nowrap;
+    padding:11px 16px; border:none; border-radius:12px; cursor:pointer;
+    font-family:'Unbounded',sans-serif; font-size:12px; font-weight:800;
+    white-space:nowrap; transition:transform .15s;
   }
-  .ab-green { background:#3ddc84; color:#000; }
+  .abtn:active { transform:scale(.94); }
+  .ab-green { background:#3ddc84; color:#000; box-shadow:0 0 14px rgba(61,220,132,.35); }
+  .ab-blue { background:#4db8ff; color:#000; }
   .ab-red { background:#ef4444; color:#fff; }
+  .ab-dark { background:#7a1f1f; color:#ffb3b3; border:1px solid #ef4444; }
   .ab-gray { background:#3a3a3a; color:#fff; }
+  .refresh-time { font-size:10px; color:#8a7a55; margin-top:6px; }
   .banned-line { margin-top:6px; font-size:10px; color:#ffb3b3; display:flex; gap:5px; flex-wrap:wrap; justify-content:center; }
   .banned-chip {
     background:#2a0d0d; border:1px solid #ef4444; color:#ffb3b3;
@@ -191,10 +197,13 @@
     transition:all .2s;
   }
   .file-zone:active { background:rgba(255,215,0,.08); }
-  #thumbs { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
-  #thumbs .th { position:relative; width:64px; height:64px; border-radius:8px; overflow:hidden; border:1px solid rgba(255,215,0,.4); }
-  #thumbs .th img { width:100%; height:100%; object-fit:cover; }
-  #thumbs .th span {
+  #thumbs, #ethumbs { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  #thumbs .th, #ethumbs .th {
+    position:relative; width:64px; height:64px; border-radius:8px; overflow:hidden;
+    border:1px solid rgba(255,215,0,.4);
+  }
+  #thumbs .th img, #ethumbs .th img { width:100%; height:100%; object-fit:cover; }
+  #thumbs .th span, #ethumbs .th span {
     position:absolute; top:1px; right:1px; background:rgba(0,0,0,.7); color:#fff;
     width:18px; height:18px; border-radius:50%; font-size:11px; line-height:18px; text-align:center; cursor:pointer;
   }
@@ -283,11 +292,14 @@
     <span class="a-stat">Отложено: <b id="sSched">0</b></span>
     <span class="a-stat">Опубликовано: <b id="sPub">0</b></span>
     <span class="a-stat">Скрыто: <b id="sHid">0</b></span>
-    <button class="abtn ab-green" onclick="bulk('approve_all')">Все опубл.</button>
-    <button class="abtn ab-red" onclick="bulk('delete_pending')">Удалить новые</button>
-    <button class="abtn ab-gray" onclick="refresh()">Обновить</button>
-    <button class="abtn ab-red" onclick="wipeAll()">Очистить всё</button>
   </div>
+  <div class="admin-line" style="margin-top:8px">
+    <button class="abtn ab-green" onclick="refresh()">🔄 Обновить</button>
+    <button class="abtn ab-blue" onclick="bulk('approve_all')">✅ Все опубл.</button>
+    <button class="abtn ab-red" onclick="bulk('delete_pending')">🗑 Удалить новые</button>
+    <button class="abtn ab-dark" onclick="wipeAll()">💥 Очистить всё</button>
+  </div>
+  <div class="refresh-time" id="refreshTime"></div>
   <div class="banned-line" id="bannedRow"></div>
 </div>
 
@@ -432,9 +444,16 @@
     <textarea id="eText" maxlength="1200"></textarea>
     <label>Ссылка</label>
     <input id="eLink" placeholder="https://t.me/...">
+    <label>Фото поста (убери лишние крестиком, добавь новые)</label>
+    <div class="file-zone" onclick="document.getElementById('eFiles').click()">
+      Нажми — выбери фото из галереи или с рабочего стола<br>
+      <span class="photo-note">до 5 фото всего, новые сожмутся автоматически</span>
+    </div>
+    <input type="file" id="eFiles" accept="image/*" multiple style="display:none" onchange="pickEditFiles()">
+    <div id="ethumbs"></div>
     <label>Отложить публикацию (необязательно)</label>
     <input type="datetime-local" id="ePublishAt">
-    <div class="photo-note">Дата и время — пост сам опубликуется в срок. Пустое поле = не менять. Фото меняется через удаление и пересоздание поста.</div>
+    <div class="photo-note">Дата и время — пост сам опубликуется в срок. Пустое поле = не менять.</div>
     <div class="btns">
       <button class="cancel" onclick="closeEdit()">Отмена</button>
       <button class="save" onclick="saveEdit()">Сохранить</button>
@@ -475,7 +494,7 @@ const TAGS = ['Фидер','Спиннинг','Поплавок','Карпфиш
 const ADMIN_KEY = new URLSearchParams(location.search).get('key') || '';
 const IS_ADMIN = Boolean(ADMIN_KEY);
 let POSTS = [], BANNED = [], VERIFIED = [], RECORDS = [];
-let filter = '', tagFilter = '', PHOTOS = [], EDIT_ID = null, F_TAGS = [], E_TAGS = [];
+let filter = '', tagFilter = '', PHOTOS = [], EDIT_ID = null, F_TAGS = [], E_TAGS = [], E_PHOTOS = [];
 
 function toast(t){ const el=document.getElementById('toast'); el.textContent=t; el.style.display='block'; setTimeout(()=>el.style.display='none',3500); }
 function esc(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
@@ -517,9 +536,26 @@ function pickFiles(){
 function renderThumbs(){
   document.getElementById('thumbs').innerHTML =
     PHOTOS.map((p, i) => '<div class="th"><img src="'+p+'"><span onclick="removePhoto('+i+')">X</span></div>').join('');
-  document.querySelector('.file-zone').style.opacity = PHOTOS.length >= 5 ? .4 : 1;
+  document.querySelector('#overlay .file-zone').style.opacity = PHOTOS.length >= 5 ? .4 : 1;
 }
 function removePhoto(i){ PHOTOS.splice(i,1); renderThumbs(); }
+
+// ---- Фото в правке поста ----
+function pickEditFiles(){
+  const files = Array.from(document.getElementById('eFiles').files || []);
+  files.slice(0, 5 - E_PHOTOS.length).forEach(f => {
+    if (E_PHOTOS.length >= 5) return;
+    compress(f).then(dataUrl => { E_PHOTOS.push(dataUrl); renderEditThumbs(); });
+  });
+  document.getElementById('eFiles').value = '';
+}
+function renderEditThumbs(){
+  document.getElementById('ethumbs').innerHTML =
+    E_PHOTOS.map((p, i) => '<div class="th"><img src="'+p+'"><span onclick="removeEditPhoto('+i+')">X</span></div>').join('');
+  const zone = document.querySelector('#editOverlay .file-zone');
+  if (zone) zone.style.opacity = E_PHOTOS.length >= 5 ? .4 : 1;
+}
+function removeEditPhoto(i){ E_PHOTOS.splice(i,1); renderEditThumbs(); }
 
 function toggleTag(pickId, t){
   const arr = pickId === 'fTags' ? F_TAGS : E_TAGS;
@@ -552,6 +588,8 @@ function renderAdminBar(){
   document.getElementById('sSched').textContent = sch;
   document.getElementById('sPub').textContent = pub;
   document.getElementById('sHid').textContent = hid;
+  document.getElementById('refreshTime').textContent = 'Последнее обновление: ' +
+    new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
   document.getElementById('bannedRow').innerHTML = BANNED.length
     ? 'Чёрный список: ' + BANNED.map(a =>
         '<span class="banned-chip">'+esc(a)+' <b onclick="unban(\''+esc(a).replace(/'/g,"\\'")+'\')">X</b></span>').join(' ')
@@ -843,7 +881,12 @@ async function load(){
     }
   } catch(e){}
 }
-function refresh(){ load(); toast('Обновлено'); }
+function refresh(){
+  load();
+  document.getElementById('refreshTime').textContent = 'Обновлено: ' +
+    new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  toast('Обновлено');
+}
 
 async function mod(id, action){
   await fetch('/api/posts/moderate', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -962,9 +1005,15 @@ function openEdit(id){
   document.getElementById('ePublishAt').value = '';
   E_TAGS = parseTags(p.tags);
   renderTagPick('eTags', E_TAGS);
+  E_PHOTOS = parsePhotos(p.photos);
+  renderEditThumbs();
   document.getElementById('editOverlay').classList.add('on');
 }
-function closeEdit(){ document.getElementById('editOverlay').classList.remove('on'); EDIT_ID = null; }
+function closeEdit(){
+  document.getElementById('editOverlay').classList.remove('on');
+  EDIT_ID = null;
+  E_PHOTOS = [];
+}
 
 async function saveEdit(){
   if (!EDIT_ID) return;
@@ -987,6 +1036,7 @@ async function saveEdit(){
     feed: document.getElementById('eFeed').value,
     text: document.getElementById('eText').value,
     tags: E_TAGS.slice(),
+    photos: E_PHOTOS.slice(),
     link: document.getElementById('eLink').value
   };
   if (pubVal) body.publishAt = new Date(pubVal).getTime();
