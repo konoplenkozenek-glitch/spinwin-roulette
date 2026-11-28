@@ -688,6 +688,9 @@ app.post('/api/posts/add', async (req, res) => {
   const verified = await getVerifiedAuthors();
   const autoPublish = verified.indexOf(author) >= 0;
 
+  // Секретный ключ правки — выдаётся автору поста
+  const editToken = crypto.randomBytes(12).toString('hex');
+
   const { data: inserted, error } = await supabase.from('posts').insert({
     water: water, author: author, text: text,
     trophy: trophy,
@@ -698,6 +701,7 @@ app.post('/api/posts/add', async (req, res) => {
     tags: tags,
     link: link || null,
     status: autoPublish ? 1 : 0,
+    edit_token: editToken,
     created_at: Date.now()
   }).select();
 
@@ -720,7 +724,9 @@ app.post('/api/posts/add', async (req, res) => {
         (text ? '\nТекст: ' + text.slice(0, 100) : ''));
     }
   }
-  res.json({ ok: !error, auto: autoPublish });
+  res.json({ ok: !error, auto: autoPublish,
+    id: inserted && inserted[0] ? inserted[0].id : null,
+    edit_token: editToken });
 });
 
 app.post('/api/posts/edit', async (req, res) => {
@@ -749,12 +755,11 @@ app.post('/api/posts/edit', async (req, res) => {
     if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
     upd.link = link || null;
   }
-    if (req.body.photos !== undefined) {
+  if (req.body.photos !== undefined) {
     let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
     photos = photos.filter(p => /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length < 2200000);
     upd.photos = photos.length ? JSON.stringify(photos) : null;
   }
-
   if (req.body.publishAt !== undefined) {
     const ts = parseInt(req.body.publishAt, 10) || 0;
     if (ts > Date.now()) {
@@ -770,6 +775,46 @@ app.post('/api/posts/edit', async (req, res) => {
     const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
     if (p) processPostRecord(p);
   }
+  res.json({ ok: !error });
+});
+
+// Правка поста самим автором по секретному токену
+app.post('/api/posts/selfedit', async (req, res) => {
+  const id = parseInt(req.body.id, 10);
+  const token = String(req.body.token || '').trim();
+  if (!id || !token) return res.json({ ok: false, error: 'auth' });
+  const { data: p } = await supabase.from('posts')
+    .select('id').eq('id', id).eq('edit_token', token).maybeSingle();
+  if (!p) return res.json({ ok: false, error: 'auth' });
+
+  const upd = {};
+  if (req.body.water !== undefined) upd.water = String(req.body.water).trim().slice(0, 60);
+  if (req.body.trophy !== undefined) upd.trophy = String(req.body.trophy).trim().slice(0, 80) || null;
+  if (req.body.fish !== undefined) upd.fish = String(req.body.fish).trim().slice(0, 60) || null;
+  if (req.body.coords !== undefined) upd.coords = String(req.body.coords).trim().slice(0, 120) || null;
+  if (req.body.depth !== undefined) upd.depth = String(req.body.depth).trim().slice(0, 40) || null;
+  if (req.body.clip !== undefined) upd.clip = String(req.body.clip).trim().slice(0, 40) || null;
+  if (req.body.bait !== undefined) upd.bait = String(req.body.bait).trim().slice(0, 80) || null;
+  if (req.body.feed !== undefined) upd.feed = String(req.body.feed).trim().slice(0, 80) || null;
+  if (req.body.vid !== undefined) upd.vid = String(req.body.vid).trim().slice(0, 60) || null;
+  if (req.body.osnastka !== undefined) upd.osnastka = String(req.body.osnastka).trim().slice(0, 60) || null;
+  if (req.body.hook !== undefined) upd.hook = String(req.body.hook).trim().slice(0, 80) || null;
+  if (req.body.leader !== undefined) upd.leader = String(req.body.leader).trim().slice(0, 120) || null;
+  if (req.body.text !== undefined) upd.text = String(req.body.text).trim().slice(0, 1200);
+  if (req.body.tags !== undefined) upd.tags = cleanTags(req.body.tags);
+  if (req.body.link !== undefined) {
+    const link = String(req.body.link).trim();
+    if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
+    upd.link = link || null;
+  }
+  if (req.body.photos !== undefined) {
+    let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
+    photos = photos.filter(x => /^data:image\/(jpeg|png|webp);base64,/.test(x) && x.length < 2200000);
+    if (!photos.length) return res.json({ ok: false, error: 'empty' });
+    upd.photos = JSON.stringify(photos);
+  }
+
+  const { error } = await supabase.from('posts').update(upd).eq('id', id);
   res.json({ ok: !error });
 });
 
