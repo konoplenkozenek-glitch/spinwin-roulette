@@ -176,6 +176,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 <script>
 const ADMIN_KEY = new URLSearchParams(location.search).get('key') || '';
 const TAGS = ['Фидер','Спиннинг','Поплавок','Карпфишинг','Зимняя','Троллинг','Донка','Ночная'];
+const WATERS = ['оз. Комариное','оз. Лосиное','р. Вьюнок','оз. Старый Острог','р. Белая','оз. Кюори','оз. Медвежье','р. Волхов','р. Северский Донец','р. Сура','Ладожское оз.','оз. Янтарное','Ладожский архипелаг','р. Ахтуба','оз. Медное','р. Нижняя Тунгуска','р. Яма','Норвежское море'];
 let POSTS = [], ADMIN = false, BANNED = [], VERIFIED = [];
 let activeTag = null, activeWater = null;
 let editingId = null, editingToken = null, existingPhotos = [], newPhotos = [], pickedTags = [];
@@ -226,11 +227,12 @@ function renderChips(){
   });
   document.getElementById('tagChips').innerHTML = Object.keys(tagCount).map(t=>
     '<span class="chip'+(activeTag===t?' active':'')+'" onclick="pickTag(\''+esc(t)+'\')">'+esc(t)+'<span class="n">'+tagCount[t]+'</span></span>').join('');
-  const waters = Object.keys(waterCount).sort((a,b)=>waterCount[b]-waterCount[a]).slice(0,30);
+  const waters = WATERS.concat(Object.keys(waterCount).filter(w=>WATERS.indexOf(w)<0));
   document.getElementById('waterChips').innerHTML = waters.map(w=>
-    '<span class="chip'+(activeWater===w?' active':'')+'" onclick="pickWater(\''+esc(w)+'\')">'+esc(w)+'<span class="n">'+waterCount[w]+'</span></span>').join('');
+    '<span class="chip'+(activeWater===w?' active':'')+'" onclick="pickWater(\''+esc(w)+'\')">'+esc(w)+(waterCount[w]?'<span class="n">'+waterCount[w]+'</span>':'<span class="n">—</span>')+'</span>').join('');
   const dl = document.getElementById('waters');
-  dl.innerHTML = Object.keys(waterCount).map(w=>'<option value="'+esc(w)+'">').join('');
+  const allWaters = Array.from(new Set(WATERS.concat(Object.keys(waterCount))));
+  dl.innerHTML = allWaters.map(w=>'<option value="'+esc(w)+'">').join('');
 }
 function pickTag(t){ activeTag = activeTag===t ? null : t; renderChips(); renderGrid(); }
 function pickWater(w){ activeWater = activeWater===w ? null : w; renderChips(); renderGrid(); }
