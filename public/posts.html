@@ -103,6 +103,13 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .zoom.closed{display:none}
 .zoom img{position:absolute;top:0;left:0;transform-origin:0 0;user-select:none;-webkit-user-drag:none}
 .zoom-hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);color:#b8a878;font-size:11px;font-family:'Unbounded',sans-serif;background:rgba(0,0,0,.6);padding:6px 14px;border-radius:12px;pointer-events:none;z-index:81;white-space:nowrap}
+.zoom-nav{position:fixed;top:50%;transform:translateY(-50%);width:48px;height:48px;border-radius:50%;background:rgba(0,0,0,.65);color:var(--gold);font-size:28px;line-height:1;border:1px solid rgba(255,215,0,.4);cursor:pointer;z-index:85;display:none;align-items:center;justify-content:center;user-select:none;touch-action:manipulation}
+.zoom-nav:hover{background:rgba(255,215,0,.25)}
+#znPrev{left:10px}
+#znNext{right:10px}
+.zoom-count{position:fixed;top:14px;left:50%;transform:translateX(-50%);color:#f5e9d0;font-size:13px;font-family:'Unbounded',sans-serif;background:rgba(0,0,0,.6);padding:6px 16px;border-radius:12px;z-index:85;display:none;white-space:nowrap}
+.zoom-x{position:fixed;top:10px;right:10px;width:40px;height:40px;border-radius:50%;background:rgba(0,0,0,.65);color:#f5e9d0;font-size:18px;border:1px solid rgba(255,215,0,.35);cursor:pointer;z-index:85;display:none;align-items:center;justify-content:center}
+.zoom-x:hover{background:rgba(239,68,68,.5)}
 </style>
 </head>
 <body>
@@ -182,7 +189,11 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 
 <div id="viewModal" class="modal hidden" onclick="if(event.target===this)closeView()"></div>
 <div id="zoomViewer" class="zoom closed"></div>
-<div id="zoomHint" class="zoom-hint" style="display:none">колесо / щипок — зум · двойной тап — 2x · Esc — закрыть</div>
+<div id="znPrev" class="zoom-nav" onclick="znNav(-1)">‹</div>
+<div id="znNext" class="zoom-nav" onclick="znNav(1)">›</div>
+<div id="zoomCount" class="zoom-count"></div>
+<div id="zoomX" class="zoom-x" onclick="zoomClose()">✕</div>
+<div id="zoomHint" class="zoom-hint" style="display:none">колесо / щипок — зум · тяни — двигать · ‹ › — листать · Esc — закрыть</div>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -194,6 +205,11 @@ let activeTag = null;
 let editingId = null, editingToken = null, existingPhotos = [], newPhotos = [], pickedTags = [];
 let TOKENS = {};
 try { TOKENS = JSON.parse(localStorage.getItem('rr4_edit_tokens') || '{}'); } catch(e) { TOKENS = {}; }
+
+const PHREG = {};
+let PHSEQ = 0;
+function regPhotos(arr){ const k='ph'+(PHSEQ++); PHREG[k]=arr||[]; return k; }
+function openReg(k,i){ const arr=PHREG[k]||[]; if(!arr.length) return; openZoom(arr, Math.min(i||0, arr.length-1)); }
 
 function saveTokens(){ localStorage.setItem('rr4_edit_tokens', JSON.stringify(TOKENS)); }
 function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;'); }
@@ -281,6 +297,7 @@ function renderGrid(){
 
   grid.innerHTML = list.map(p=>{
     const ph = parsePhotos(p);
+    const regKey = regPhotos(ph);
     const metas = [
       ['Рыба',p.fish],['Точка',p.coords],['Глубина',p.depth],['Клипса',p.clip],
       ['Наживка',p.bait],['Прикормка',p.feed],['Катушка',p.vid],['Оснастка',p.osnastka],
@@ -299,10 +316,13 @@ function renderGrid(){
       if(s===2) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'restore\')">🔄 Вернуть</button>' +
                         '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
     }
+    const photoImgs = ph.slice(0,4).map((src,i)=>
+      '<img src="'+src+'" loading="lazy"'+(i===3?' style="filter:brightness(.55)"':'')+' onclick="event.stopPropagation();openReg(\''+regKey+'\','+i+')">'
+    ).join('');
     return '<div class="card" onclick="openDetail('+p.id+')">' +
       '<div class="card-head"><div class="card-title">'+esc(p.water)+'</div><div class="card-time">'+fmtTime(p.created_at)+'</div></div>' +
       '<div>'+(p.tags?String(p.tags).split(',').map(t=>t.trim()).filter(t=>t).map(t=>'<span class="badge b-tag" style="margin-right:4px">'+esc(t)+'</span>').join(''):'')+statusBadge(p)+'</div>' +
-      (ph.length ? '<div class="photos">'+ph.slice(0,3).map(src=>'<img src="'+src+'" loading="lazy" onclick="event.stopPropagation();zoomImg(\''+src+'\')">').join('')+(ph.length>3?'<img src="'+ph[3]+'" loading="lazy" style="filter:brightness(.55)" onclick="event.stopPropagation();zoomImg(\''+ph[3]+'\')">':'')+'</div>' : '') +
+      (ph.length ? '<div class="photos">'+photoImgs+'</div>' : '') +
       (metas.length ? '<div class="meta">'+metas.map(m=>'<div class="m-item"><span class="m-k">'+m[0]+':</span><span class="m-v">'+esc(m[1])+'</span></div>').join('')+'</div>' : '') +
       (p.trophy ? '<div style="font-size:12px;color:var(--gold)">🏆 '+esc(p.trophy)+'</div>' : '') +
       (p.text ? '<div class="p-text">'+esc(p.text.length>160?p.text.slice(0,160)+'…':p.text)+'</div>' : '') +
@@ -317,6 +337,7 @@ async function openDetail(id){
   fetch('/api/posts/view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).catch(()=>{});
   p.views = (Number(p.views)||0)+1;
   const ph = parsePhotos(p);
+  const regKey = regPhotos(ph);
   const metas = [
     ['Рыба',p.fish],['Точка',p.coords],['Глубина',p.depth],['Клипса',p.clip],
     ['Наживка',p.bait],['Прикормка',p.feed],['Катушка',p.vid],['Оснастка',p.osnastka],
@@ -326,7 +347,7 @@ async function openDetail(id){
   const vm = document.getElementById('viewModal');
   vm.innerHTML = '<div class="mbox">' +
     '<h2>'+esc(p.water)+(p.tags?' — '+esc(p.tags):'')+'</h2>' +
-    (ph.length?'<div class="big-photos">'+ph.map(src=>'<img src="'+src+'" onclick="zoomImg(this.src)">').join('')+'</div>':'') +
+    (ph.length?'<div class="big-photos">'+ph.map((src,i)=>'<img src="'+src+'" onclick="openReg(\''+regKey+'\','+i+')">').join('')+'</div>':'') +
     (metas.length?'<div class="d-meta">'+metas.map(m=>'<div><span style="color:#8a7a58">'+m[0]+':</span> '+esc(m[1])+'</div>').join('')+'</div>':'') +
     (p.trophy?'<div style="color:var(--gold);font-weight:800;margin-bottom:10px">🏆 '+esc(p.trophy)+'</div>':'') +
     (p.text?'<div class="p-text">'+esc(p.text)+'</div>':'') +
@@ -339,94 +360,173 @@ async function openDetail(id){
 }
 function closeView(){ document.getElementById('viewModal').classList.add('hidden'); }
 
-let Z = {scale:1, x:0, y:0, img:null, dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0, ps:1};
+let Z = {scale:1, fit:1, x:0, y:0, img:null};
+let ZP = {list:[], idx:0};
+let PAN = {active:false, sx:0, sy:0, cx:0, cy:0, moved:false, id:null};
+let PIN = {active:false, d0:0, s0:1};
 
 function zoomApply(){
   if(!Z.img) return;
   Z.img.style.transform = 'translate('+Z.x+'px,'+Z.y+'px) scale('+Z.scale+')';
 }
 function zoomClamp(){
-  if(!Z.img) return;
+  if(!Z.img || !Z.img.naturalWidth) return;
   const w = Z.img.naturalWidth * Z.scale, h = Z.img.naturalHeight * Z.scale;
   const vw = innerWidth, vh = innerHeight;
   if(w<=vw) Z.x = (vw - w)/2; else Z.x = Math.min(0, Math.max(vw - w, Z.x));
   if(h<=vh) Z.y = (vh - h)/2; else Z.y = Math.min(0, Math.max(vh - h, Z.y));
 }
-function zoomImg(src){
+function openZoom(list, idx){
+  ZP = {list:list, idx:idx||0};
+  document.getElementById('zoomViewer').classList.remove('closed');
+  document.getElementById('zoomHint').style.display = 'block';
+  showZoomPhoto();
+}
+function zoomImg(src){ openZoom([src], 0); }
+function showZoomPhoto(){
   const z = document.getElementById('zoomViewer');
-  z.innerHTML = '<img src="'+src+'">';
-  Z = {scale:1, x:0, y:0, img:z.querySelector('img'), dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0, ps:1};
+  z.innerHTML = '<img src="'+ZP.list[ZP.idx]+'">';
+  Z = {scale:1, fit:1, x:0, y:0, img:z.querySelector('img')};
   Z.img.onload = ()=>{
     const k = Math.min(innerWidth/Z.img.naturalWidth, innerHeight/Z.img.naturalHeight, 1);
-    Z.scale = k; Z.x = (innerWidth - Z.img.naturalWidth*k)/2; Z.y = (innerHeight - Z.img.naturalHeight*k)/2;
+    Z.fit = k; Z.scale = k;
+    Z.x = (innerWidth - Z.img.naturalWidth*k)/2;
+    Z.y = (innerHeight - Z.img.naturalHeight*k)/2;
     zoomApply();
   };
-  z.classList.remove('closed');
-  document.getElementById('zoomHint').style.display = 'block';
+  const n = ZP.list.length;
+  document.getElementById('znPrev').style.display = n>1 ? 'flex' : 'none';
+  document.getElementById('znNext').style.display = n>1 ? 'flex' : 'none';
+  document.getElementById('zoomX').style.display = 'flex';
+  const cnt = document.getElementById('zoomCount');
+  if(n>1){ cnt.style.display='block'; cnt.textContent = (ZP.idx+1)+' / '+n; }
+  else cnt.style.display='none';
+}
+function znNav(d){
+  if(!ZP.list.length || ZP.list.length<2) return;
+  ZP.idx = (ZP.idx + d + ZP.list.length) % ZP.list.length;
+  showZoomPhoto();
 }
 function zoomClose(){
   document.getElementById('zoomViewer').classList.add('closed');
   document.getElementById('zoomHint').style.display = 'none';
-  Z.img = null;
+  document.getElementById('znPrev').style.display = 'none';
+  document.getElementById('znNext').style.display = 'none';
+  document.getElementById('zoomCount').style.display = 'none';
+  document.getElementById('zoomX').style.display = 'none';
+  Z.img = null; ZP = {list:[], idx:0};
 }
 function zoomTo(scale, px, py){
-  if(!Z.img) return;
-  scale = Math.min(6, Math.max(0.2, scale));
-  const rx = (px!==undefined?px:innerWidth/2) - Z.x, ry = (py!==undefined?py:innerHeight/2) - Z.y;
+  if(!Z.img || !Z.img.naturalWidth) return;
+  scale = Math.min(6, Math.max(Z.fit, scale));
+  const ax = (px!==undefined?px:innerWidth/2), ay = (py!==undefined?py:innerHeight/2);
+  const rx = ax - Z.x, ry = ay - Z.y;
   const k = scale / Z.scale;
-  Z.x = (px!==undefined?px:innerWidth/2) - rx*k;
-  Z.y = (py!==undefined?py:innerHeight/2) - ry*k;
+  Z.x = ax - rx*k;
+  Z.y = ay - ry*k;
   Z.scale = scale;
-  if(scale<=1.01){ Z.scale = scale;
-    Z.x=(innerWidth-Z.img.naturalWidth*scale)/2; Z.y=(innerHeight-Z.img.naturalHeight*scale)/2;
-  } else zoomClamp();
+  zoomClamp();
   zoomApply();
 }
 
 (function(){
   const z = document.getElementById('zoomViewer');
+
   z.addEventListener('wheel', e=>{
     if(!Z.img) return;
     e.preventDefault();
-    const r = z.getBoundingClientRect();
-    zoomTo(Z.scale * (e.deltaY<0?1.2:1/1.2), e.clientX-r.left, e.clientY-r.top);
+    zoomTo(Z.scale * (e.deltaY<0?1.2:1/1.2), e.clientX, e.clientY);
   }, {passive:false});
+
   z.addEventListener('dblclick', e=>{
     if(!Z.img) return;
-    const r = z.getBoundingClientRect();
-    zoomTo(Z.scale>1.6?1:2.5, e.clientX-r.left, e.clientY-r.top);
+    e.preventDefault();
+    zoomTo(Z.scale > (Z.fit*1.6+0.01) ? Z.fit : Z.fit*2.5, e.clientX, e.clientY);
   });
+
   z.addEventListener('pointerdown', e=>{
-    if(!Z.img) return;
+    if(!Z.img || e.pointerType!=='mouse') return;
     z.setPointerCapture(e.pointerId);
-    Z.dragging = true; Z.sx = e.clientX; Z.sy = e.clientY; Z.cx = Z.x; Z.cy = Z.y;
+    PAN = {active:true, sx:e.clientX, sy:e.clientY, cx:Z.x, cy:Z.y, moved:false, id:e.pointerId};
   });
   z.addEventListener('pointermove', e=>{
-    if(!Z.img || !Z.dragging || Z.pinching) return;
-    if(Z.scale<=1.01) return;
-    Z.x = Z.cx + (e.clientX - Z.sx); Z.y = Z.cy + (e.clientY - Z.sy);
-    zoomClamp();
-    zoomApply();
+    if(!Z.img || !PAN.active || e.pointerType!=='mouse') return;
+    const dx = e.clientX - PAN.sx, dy = e.clientY - PAN.sy;
+    if(Math.abs(dx)>3 || Math.abs(dy)>3) PAN.moved = true;
+    Z.x = PAN.cx + dx; Z.y = PAN.cy + dy;
+    zoomClamp(); zoomApply();
   });
-  z.addEventListener('pointerup', ()=>{ Z.dragging=false; });
-  z.addEventListener('pointercancel', ()=>{ Z.dragging=false; });
+  z.addEventListener('pointerup', ()=>{ PAN.active=false; });
+  z.addEventListener('pointercancel', ()=>{ PAN.active=false; });
+
   z.addEventListener('touchstart', e=>{
-    if(!Z.img || e.touches.length!==2) return;
-    Z.pinching = true;
-    Z.pd = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
-    Z.ps = Z.scale;
+    if(!Z.img) return;
+    if(e.touches.length===1){
+      const t = e.touches[0];
+      PAN = {active:true, sx:t.clientX, sy:t.clientY, cx:Z.x, cy:Z.y, moved:false, id:'touch'};
+    } else if(e.touches.length===2){
+      PAN.active = false;
+      PIN.active = true;
+      PIN.d0 = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+      PIN.s0 = Z.scale;
+      PIN.mx = (e.touches[0].clientX+e.touches[1].clientX)/2;
+      PIN.my = (e.touches[0].clientY+e.touches[1].clientY)/2;
+      PIN.cx = Z.x; PIN.cy = Z.y; PIN.cs = Z.scale;
+    }
   }, {passive:true});
+
   z.addEventListener('touchmove', e=>{
-    if(!Z.img || !Z.pinching || e.touches.length!==2) return;
-    e.preventDefault();
-    const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
-    zoomTo(Z.ps * (d/Z.pd), (e.touches[0].clientX+e.touches[1].clientX)/2, (e.touches[0].clientY+e.touches[1].clientY)/2);
+    if(!Z.img) return;
+    if(PIN.active && e.touches.length===2){
+      e.preventDefault();
+      const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+      const mx = (e.touches[0].clientX+e.touches[1].clientX)/2;
+      const my = (e.touches[0].clientY+e.touches[1].clientY)/2;
+      const newScale = Math.min(6, Math.max(Z.fit, PIN.s0 * (d/PIN.d0)));
+      const k = newScale / PIN.cs;
+      Z.x = mx - (PIN.mx - PIN.cx)*k;
+      Z.y = my - (PIN.my - PIN.cy)*k;
+      Z.scale = newScale;
+      zoomClamp(); zoomApply();
+      PIN.cs = newScale; PIN.cx = Z.x; PIN.cy = Z.y; PIN.mx = mx; PIN.my = my;
+      return;
+    }
+    if(PAN.active && e.touches.length===1){
+      e.preventDefault();
+      const t = e.touches[0];
+      const dx = t.clientX - PAN.sx, dy = t.clientY - PAN.sy;
+      if(Math.abs(dx)>3 || Math.abs(dy)>3) PAN.moved = true;
+      Z.x = PAN.cx + dx; Z.y = PAN.cy + dy;
+      zoomClamp(); zoomApply();
+    }
   }, {passive:false});
-  z.addEventListener('touchend', ()=>{
-    if(Z.pinching){ Z.pinching=false; zoomClamp(); zoomApply(); }
+
+  z.addEventListener('touchend', e=>{
+    if(PIN.active && e.touches.length===1){
+      const t = e.touches[0];
+      PIN.active = false;
+      PAN = {active:true, sx:t.clientX, sy:t.clientY, cx:Z.x, cy:Z.y, moved:true, id:'touch'};
+    }
+    if(e.touches.length===0){
+      if(PIN.active){ PIN.active=false; zoomClamp(); zoomApply(); }
+      PAN.active = false;
+    }
   });
-  document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !document.getElementById('zoomViewer').classList.contains('closed')) zoomClose(); });
-  z.addEventListener('click', e=>{ if(e.target===z) zoomClose(); });
+  z.addEventListener('touchcancel', ()=>{ PIN.active=false; PAN.active=false; });
+
+  document.addEventListener('keydown', e=>{
+    const closed = document.getElementById('zoomViewer').classList.contains('closed');
+    if(closed) return;
+    if(e.key==='Escape') zoomClose();
+    if(e.key==='ArrowLeft') znNav(-1);
+    if(e.key==='ArrowRight') znNav(1);
+  });
+
+  z.addEventListener('click', e=>{
+    if(e.target!==z) return;
+    if(PAN.moved){ PAN.moved=false; return; }
+    zoomClose();
+  });
 })();
 
 function renderWaterSelect(selected){
