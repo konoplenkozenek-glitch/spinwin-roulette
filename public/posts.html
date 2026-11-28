@@ -22,7 +22,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .a-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
 .a-stat{background:#1a120b;border:1px solid rgba(255,215,0,.35);border-radius:8px;padding:5px 10px;font-size:11px;white-space:nowrap}
 .a-stat b{color:var(--gold)}
-.a-btn{padding:11px 16px;border-radius:12px;cursor:pointer;font-family:'Unbounded',sans-serif;font-size:11px;font-weight:800;white-space:nowrap;transition:transform .15s;border:none}
+.a-btn{padding:10px 16px;border-radius:12px;cursor:pointer;font-family:'Unbounded',sans-serif;font-size:11px;font-weight:800;white-space:nowrap;transition:transform .15s;border:none}
 .a-btn:active{transform:scale(.95)}
 .a-btn.gold{background:linear-gradient(135deg,#FFD700,#FF8C00);color:#000}
 .a-btn.red{background:linear-gradient(135deg,#ef4444,#b91c1c);color:#fff}
@@ -61,7 +61,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .author span.nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .views{font-size:10px;color:#8a7a58;white-space:nowrap}
 .cbtns{display:flex;gap:5px;flex-wrap:wrap;margin-top:2px}
-.cb{padding:6px 10px;border-radius:9px;border:none;cursor:pointer;font-family:'Unbounded',sans-serif;font-size:10px;font-weight:800;transition:transform .12s}
+.cb{padding:7px 11px;border-radius:10px;border:none;cursor:pointer;font-family:'Unbounded',sans-serif;font-size:10px;font-weight:800;transition:transform .12s;white-space:nowrap}
 .cb:active{transform:scale(.94)}
 .cb.edit{background:linear-gradient(135deg,#4db8ff,#1f6feb);color:#fff}
 .cb.pub{background:linear-gradient(135deg,#4caf50,#2e7d32);color:#fff}
@@ -184,7 +184,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 <script>
 const ADMIN_KEY = new URLSearchParams(location.search).get('key') || '';
 const TAGS = ['Фидер','Спиннинг','Поплавок','Карпфишинг','Зимняя','Троллинг','Донка','Ночная'];
-const WATERS = ['оз. Комариное','оз. Лосиное','р. Вьюнок','оз. Старый Острог','р. Белая','оз. Куори','оз. Медвежье','р. Волхов','р. Северский Донец','р. Сура','Ладожское оз.','оз. Янтарное','Ладожский архипелаг','р. Ахтуба','оз. Медное','р. Нижняя Тунгуска','р. Яма','Норвежское море'];
+const WATERS = ['оз. Комариное','оз. Лосиное','р. Вьюнок','оз. Старый Острог','р. Белая','оз. Кюори','оз. Медвежье','р. Волхов','р. Северский Донец','р. Сура','Ладожское оз.','оз. Янтарное','Ладожский архипелаг','р. Ахтуба','оз. Медное','р. Нижняя Тунгуска','р. Яма','Норвежское море'];
 let POSTS = [], ADMIN = false, BANNED = [], VERIFIED = [];
 let activeTag = null;
 let editingId = null, editingToken = null, existingPhotos = [], newPhotos = [], pickedTags = [];
@@ -287,12 +287,12 @@ function renderGrid(){
     if(canEdit(p)) btns += '<button class="cb edit" onclick="event.stopPropagation();openEdit('+p.id+')">✏️ Править</button>';
     if(ADMIN){
       const s=Number(p.status);
-      if(s===0) btns += '<button class="cb pub" onclick="event.stopPropagation();moderate('+p.id+',\'approve\')">✅</button>';
-      if(s===0||s===3) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑</button>';
-      if(s===1) btns += '<button class="cb ann" onclick="event.stopPropagation();announce('+p.id+')">📣</button>' +
-                        '<button class="cb hide" onclick="event.stopPropagation();moderate('+p.id+',\'hide\')">🙈</button>';
-      if(s===2) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'restore\')">🔄</button>' +
-                        '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑</button>';
+      if(s===0) btns += '<button class="cb pub" onclick="event.stopPropagation();moderate('+p.id+',\'approve\')">✅ Опубликовать</button>';
+      if(s===0||s===3) btns += '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
+      if(s===1) btns += '<button class="cb ann" onclick="event.stopPropagation();announce('+p.id+')">📣 Анонс</button>' +
+                        '<button class="cb hide" onclick="event.stopPropagation();moderate('+p.id+',\'hide\')">🙈 Скрыть</button>';
+      if(s===2) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'restore\')">🔄 Вернуть</button>' +
+                        '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
     }
     return '<div class="card" onclick="openDetail('+p.id+')">' +
       '<div class="card-head"><div class="card-title">'+esc(p.water)+'</div><div class="card-time">'+fmtTime(p.created_at)+'</div></div>' +
