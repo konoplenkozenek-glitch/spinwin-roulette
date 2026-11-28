@@ -290,7 +290,8 @@ function renderGrid(){
       if(s===0) btns += '<button class="cb pub" onclick="event.stopPropagation();moderate('+p.id+',\'approve\')">✅ Опубликовать</button>';
       if(s===0||s===3) btns += '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
       if(s===1) btns += '<button class="cb ann" onclick="event.stopPropagation();announce('+p.id+')">📣 Анонс</button>' +
-                        '<button class="cb hide" onclick="event.stopPropagation();moderate('+p.id+',\'hide\')">🙈 Скрыть</button>';
+                        '<button class="cb hide" onclick="event.stopPropagation();moderate('+p.id+',\'hide\')">🙈 Скрыть</button>' +
+                        '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
       if(s===2) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'restore\')">🔄 Вернуть</button>' +
                         '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
     }
