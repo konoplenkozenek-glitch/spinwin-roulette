@@ -631,9 +631,15 @@ app.get('/api/posts', async (req, res) => {
   const banned = (bl || []).map(x => x.author);
   const verified = await getVerifiedAuthors();
 
+  // Ключи правки наружу не отдаём — админ правит по своему ключу,
+  // авторы видят только свои посты через локально сохранённый токен
   res.json({
     ok: true,
-    posts: data || [],
+    posts: (data || []).map(p => {
+      const copy = Object.assign({}, p);
+      delete copy.edit_token;
+      return copy;
+    }),
     admin: admin,
     banned: admin ? banned : [],
     verified: verified
