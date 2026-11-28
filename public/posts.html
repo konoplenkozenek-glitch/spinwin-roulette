@@ -99,8 +99,10 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .rec-table td.w{color:var(--gold);font-weight:800}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#FFD700,#FF8C00);color:#000;padding:10px 20px;border-radius:12px;font-weight:800;font-size:12px;font-family:'Unbounded',sans-serif;display:none;z-index:99;box-shadow:0 4px 20px rgba(255,215,0,.5)}
 .hint{font-size:11px;color:#8a7a58;margin-top:4px}
-.zoom{position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:80;display:flex;align-items:center;justify-content:center;cursor:zoom-out;padding:16px}
-.zoom img{max-width:100%;max-height:100%;border-radius:10px}
+.zoom{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:80;overflow:hidden;cursor:grab;touch-action:none}
+.zoom.closed{display:none}
+.zoom img{position:absolute;top:0;left:0;transform-origin:0 0;image-rendering:auto;user-select:none;-webkit-user-drag:none}
+.zoom-hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);color:#b8a878;font-size:11px;font-family:'Unbounded',sans-serif;background:rgba(0,0,0,.6);padding:6px 14px;border-radius:12px;pointer-events:none;z-index:81;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -179,6 +181,8 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 </div>
 
 <div id="viewModal" class="modal hidden" onclick="if(event.target===this)closeView()"></div>
+<div id="zoomViewer" class="zoom closed"></div>
+<div id="zoomHint" class="zoom-hint" style="display:none">колесо мыши — зум · двойной клик — 2x · тяни мышью · Esc — закрыть</div>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -298,7 +302,7 @@ function renderGrid(){
     return '<div class="card" onclick="openDetail('+p.id+')">' +
       '<div class="card-head"><div class="card-title">'+esc(p.water)+'</div><div class="card-time">'+fmtTime(p.created_at)+'</div></div>' +
       '<div>'+(p.tags?String(p.tags).split(',').map(t=>t.trim()).filter(t=>t).map(t=>'<span class="badge b-tag" style="margin-right:4px">'+esc(t)+'</span>').join(''):'')+statusBadge(p)+'</div>' +
-      (ph.length ? '<div class="photos">'+ph.slice(0,3).map(src=>'<img src="'+src+'" loading="lazy">').join('')+(ph.length>3?'<img src="'+ph[3]+'" loading="lazy" style="filter:brightness(.55)">':'')+'</div>' : '') +
+      (ph.length ? '<div class="photos">'+ph.slice(0,3).map(src=>'<img src="'+src+'" loading="lazy" onclick="event.stopPropagation();zoomImg(\''+src+'\')">').join('')+(ph.length>3?'<img src="'+ph[3]+'" loading="lazy" style="filter:brightness(.55)" onclick="event.stopPropagation();zoomImg(\''+ph[3]+'\')">':'')+'</div>' : '') +
       (metas.length ? '<div class="meta">'+metas.map(m=>'<div class="m-item"><span class="m-k">'+m[0]+':</span><span class="m-v">'+esc(m[1])+'</span></div>').join('')+'</div>' : '') +
       (p.trophy ? '<div style="font-size:12px;color:var(--gold)">🏆 '+esc(p.trophy)+'</div>' : '') +
       (p.text ? '<div class="p-text">'+esc(p.text.length>160?p.text.slice(0,160)+'…':p.text)+'</div>' : '') +
@@ -334,11 +338,91 @@ async function openDetail(id){
   vm.classList.remove('hidden');
 }
 function closeView(){ document.getElementById('viewModal').classList.add('hidden'); }
-function zoomImg(src){
-  const z=document.createElement('div'); z.className='zoom';
-  z.innerHTML='<img src="'+src+'">';
-  z.onclick=()=>z.remove(); document.body.appendChild(z);
+
+let Z = {scale:1, x:0, y:0, img:null, dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0};
+
+function zoomApply(){
+  if(!Z.img) return;
+  Z.img.style.transform = 'translate('+Z.x+'px,'+Z.y+'px) scale('+Z.scale+')';
 }
+function zoomClamp(){
+  const w = Z.img.naturalWidth * Z.scale, h = Z.img.naturalHeight * Z.scale;
+  const vw = innerWidth, vh = innerHeight;
+  if(w<=vw) Z.x = (vw - w)/2; else Z.x = Math.min(0, Math.max(vw - w, Z.x));
+  if(h<=vh) Z.y = (vh - h)/2; else Z.y = Math.min(0, Math.max(vh - h, Z.y));
+}
+function zoomImg(src){
+  const z = document.getElementById('zoomViewer');
+  z.innerHTML = '<img src="'+src+'">';
+  Z = {scale:1, x:0, y:0, img:z.querySelector('img'), dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0};
+  Z.img.onload = ()=>{
+    const k = Math.min(innerWidth/Z.img.naturalWidth, innerHeight/Z.img.naturalHeight, 1);
+    Z.scale = k; Z.x = (innerWidth - Z.img.naturalWidth*k)/2; Z.y = (innerHeight - Z.img.naturalHeight*k)/2;
+    zoomApply();
+  };
+  z.classList.remove('closed');
+  document.getElementById('zoomHint').style.display = 'block';
+}
+function zoomClose(){
+  document.getElementById('zoomViewer').classList.add('closed');
+  document.getElementById('zoomHint').style.display = 'none';
+  Z.img = null;
+}
+function zoomTo(scale, px, py){
+  scale = Math.min(6, Math.max(0.2, scale));
+  const rect = document.getElementById('zoomViewer').getBoundingClientRect();
+  const rx = (px!==undefined?px:rect.width/2) - Z.x, ry = (py!==undefined?py:rect.height/2) - Z.y;
+  const k = scale / Z.scale;
+  Z.x = (px!==undefined?px:rect.width/2) - rx*k;
+  Z.y = (py!==undefined?py:rect.height/2) - ry*k;
+  Z.scale = scale;
+  if(scale<=1.01){ const iw=Z.img.naturalWidth, ih=Z.img.naturalHeight;
+    Z.x=(innerWidth-iw)/2; Z.y=(innerHeight-ih)/2;
+  } else zoomClamp();
+  zoomApply();
+}
+
+(function(){
+  const z = document.getElementById('zoomViewer');
+  z.addEventListener('wheel', e=>{
+    if(!Z.img) return;
+    e.preventDefault();
+    const r = z.getBoundingClientRect();
+    zoomTo(Z.scale * (e.deltaY<0?1.2:1/1.2), e.clientX-r.left, e.clientY-r.top);
+  }, {passive:false});
+  z.addEventListener('dblclick', e=>{
+    if(!Z.img) return;
+    const r = z.getBoundingClientRect();
+    zoomTo(Z.scale>1.6?1:2.5, e.clientX-r.left, e.clientY-r.top);
+  });
+  z.addEventListener('pointerdown', e=>{
+    if(!Z.img) return;
+    z.setPointerCapture(e.pointerId);
+    Z.dragging = true; Z.sx = e.clientX; Z.sy = e.clientY; Z.cx = Z.x; Z.cy = Z.y;
+  });
+  z.addEventListener('pointermove', e=>{
+    if(!Z.img || !Z.dragging || Z.pinching) return;
+    Z.x = Z.cx + (e.clientX - Z.sx); Z.y = Z.cy + (e.clientY - Z.sy);
+    if(Z.scale>1) zoomClamp();
+    zoomApply();
+  });
+  z.addEventListener('pointerup', ()=>{ Z.dragging=false; });
+  z.addEventListener('pointercancel', ()=>{ Z.dragging=false; });
+  z.addEventListener('touchstart', e=>{
+    if(!Z.img || e.touches.length!==2) return;
+    Z.pinching = true;
+    Z.pd = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+    Z.ps = Z.scale;
+  }, {passive:true});
+  z.addEventListener('touchmove', e=>{
+    if(!Z.img || !Z.pinching || e.touches.length!==2) return;
+    const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
+    zoomTo(Z.ps * (d/Z.pd), (e.touches[0].clientX+e.touches[1].clientX)/2, (e.touches[0].clientY+e.touches[1].clientY)/2);
+  }, {passive:true});
+  z.addEventListener('touchend', ()=>{ Z.pinching=false; });
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !document.getElementById('zoomViewer').classList.contains('closed')) zoomClose(); });
+  z.addEventListener('click', e=>{ if(e.target===z) zoomClose(); });
+})();
 
 function renderWaterSelect(selected){
   const sel = document.getElementById('f-water');
@@ -350,7 +434,7 @@ function renderWaterSelect(selected){
 function openAdd(){
   editingId=null; editingToken=null; existingPhotos=[]; newPhotos=[]; pickedTags=[];
   document.getElementById('modalTitle').textContent='Новый пост';
-  document.getElementById('modeHint').textContent='После отправки получишь ключ правки — сможешь редактировать пост с этого устройства.';
+  document.getElementById('modeHint').textContent='После отправки получишь ключ правки — сможешь редактировать пост с этого устройства. Грузи оригинал скриншота, не пересжатое из Telegram — так фото останется чётким при увеличении.';
   ['author','fish','trophy','coords','depth','clip','bait','feed','vid','osnastka','hook','leader','link','text'].forEach(f=>{document.getElementById('f-'+f).value='';});
   renderWaterSelect('');
   const last = localStorage.getItem('rr4_last_author');
@@ -403,10 +487,7 @@ function compressImage(file){
     fr.onload = ()=>{ img.onload=()=>{
       const max=1920;
       let w=img.width,h=img.height;
-      if(Math.max(w,h)<=max){
-        resolve(fr.result);
-        return;
-      }
+      if(Math.max(w,h)<=max){ resolve(fr.result); return; }
       const k=max/Math.max(w,h);
       const c=document.createElement('canvas');
       c.width=Math.round(w*k); c.height=Math.round(h*k);
