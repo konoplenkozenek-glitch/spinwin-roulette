@@ -6,7 +6,7 @@ const fs = require('fs');
 const { createClient } = require('@supabase/supabase-js');
 
 const app = express();
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 const PUB = fs.existsSync(path.join(__dirname, 'public'))
   ? path.join(__dirname, 'public')
