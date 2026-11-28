@@ -101,7 +101,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .hint{font-size:11px;color:#8a7a58;margin-top:4px}
 .zoom{position:fixed;inset:0;background:rgba(0,0,0,.94);z-index:80;overflow:hidden;cursor:grab;touch-action:none}
 .zoom.closed{display:none}
-.zoom img{position:absolute;top:0;left:0;transform-origin:0 0;image-rendering:auto;user-select:none;-webkit-user-drag:none}
+.zoom img{position:absolute;top:0;left:0;transform-origin:0 0;user-select:none;-webkit-user-drag:none}
 .zoom-hint{position:fixed;bottom:14px;left:50%;transform:translateX(-50%);color:#b8a878;font-size:11px;font-family:'Unbounded',sans-serif;background:rgba(0,0,0,.6);padding:6px 14px;border-radius:12px;pointer-events:none;z-index:81;white-space:nowrap}
 </style>
 </head>
@@ -182,7 +182,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 
 <div id="viewModal" class="modal hidden" onclick="if(event.target===this)closeView()"></div>
 <div id="zoomViewer" class="zoom closed"></div>
-<div id="zoomHint" class="zoom-hint" style="display:none">колесо мыши — зум · двойной клик — 2x · тяни мышью · Esc — закрыть</div>
+<div id="zoomHint" class="zoom-hint" style="display:none">колесо / щипок — зум · двойной тап — 2x · Esc — закрыть</div>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -339,13 +339,14 @@ async function openDetail(id){
 }
 function closeView(){ document.getElementById('viewModal').classList.add('hidden'); }
 
-let Z = {scale:1, x:0, y:0, img:null, dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0};
+let Z = {scale:1, x:0, y:0, img:null, dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0, ps:1};
 
 function zoomApply(){
   if(!Z.img) return;
   Z.img.style.transform = 'translate('+Z.x+'px,'+Z.y+'px) scale('+Z.scale+')';
 }
 function zoomClamp(){
+  if(!Z.img) return;
   const w = Z.img.naturalWidth * Z.scale, h = Z.img.naturalHeight * Z.scale;
   const vw = innerWidth, vh = innerHeight;
   if(w<=vw) Z.x = (vw - w)/2; else Z.x = Math.min(0, Math.max(vw - w, Z.x));
@@ -354,7 +355,7 @@ function zoomClamp(){
 function zoomImg(src){
   const z = document.getElementById('zoomViewer');
   z.innerHTML = '<img src="'+src+'">';
-  Z = {scale:1, x:0, y:0, img:z.querySelector('img'), dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0};
+  Z = {scale:1, x:0, y:0, img:z.querySelector('img'), dragging:false, sx:0, sy:0, cx:0, cy:0, pinching:false, pd:0, ps:1};
   Z.img.onload = ()=>{
     const k = Math.min(innerWidth/Z.img.naturalWidth, innerHeight/Z.img.naturalHeight, 1);
     Z.scale = k; Z.x = (innerWidth - Z.img.naturalWidth*k)/2; Z.y = (innerHeight - Z.img.naturalHeight*k)/2;
@@ -369,15 +370,15 @@ function zoomClose(){
   Z.img = null;
 }
 function zoomTo(scale, px, py){
+  if(!Z.img) return;
   scale = Math.min(6, Math.max(0.2, scale));
-  const rect = document.getElementById('zoomViewer').getBoundingClientRect();
-  const rx = (px!==undefined?px:rect.width/2) - Z.x, ry = (py!==undefined?py:rect.height/2) - Z.y;
+  const rx = (px!==undefined?px:innerWidth/2) - Z.x, ry = (py!==undefined?py:innerHeight/2) - Z.y;
   const k = scale / Z.scale;
-  Z.x = (px!==undefined?px:rect.width/2) - rx*k;
-  Z.y = (py!==undefined?py:rect.height/2) - ry*k;
+  Z.x = (px!==undefined?px:innerWidth/2) - rx*k;
+  Z.y = (py!==undefined?py:innerHeight/2) - ry*k;
   Z.scale = scale;
-  if(scale<=1.01){ const iw=Z.img.naturalWidth, ih=Z.img.naturalHeight;
-    Z.x=(innerWidth-iw)/2; Z.y=(innerHeight-ih)/2;
+  if(scale<=1.01){ Z.scale = scale;
+    Z.x=(innerWidth-Z.img.naturalWidth*scale)/2; Z.y=(innerHeight-Z.img.naturalHeight*scale)/2;
   } else zoomClamp();
   zoomApply();
 }
@@ -402,8 +403,9 @@ function zoomTo(scale, px, py){
   });
   z.addEventListener('pointermove', e=>{
     if(!Z.img || !Z.dragging || Z.pinching) return;
+    if(Z.scale<=1.01) return;
     Z.x = Z.cx + (e.clientX - Z.sx); Z.y = Z.cy + (e.clientY - Z.sy);
-    if(Z.scale>1) zoomClamp();
+    zoomClamp();
     zoomApply();
   });
   z.addEventListener('pointerup', ()=>{ Z.dragging=false; });
@@ -416,10 +418,13 @@ function zoomTo(scale, px, py){
   }, {passive:true});
   z.addEventListener('touchmove', e=>{
     if(!Z.img || !Z.pinching || e.touches.length!==2) return;
+    e.preventDefault();
     const d = Math.hypot(e.touches[0].clientX-e.touches[1].clientX, e.touches[0].clientY-e.touches[1].clientY);
     zoomTo(Z.ps * (d/Z.pd), (e.touches[0].clientX+e.touches[1].clientX)/2, (e.touches[0].clientY+e.touches[1].clientY)/2);
-  }, {passive:true});
-  z.addEventListener('touchend', ()=>{ Z.pinching=false; });
+  }, {passive:false});
+  z.addEventListener('touchend', ()=>{
+    if(Z.pinching){ Z.pinching=false; zoomClamp(); zoomApply(); }
+  });
   document.addEventListener('keydown', e=>{ if(e.key==='Escape' && !document.getElementById('zoomViewer').classList.contains('closed')) zoomClose(); });
   z.addEventListener('click', e=>{ if(e.target===z) zoomClose(); });
 })();
@@ -485,7 +490,7 @@ function compressImage(file){
     const img = new Image();
     const fr = new FileReader();
     fr.onload = ()=>{ img.onload=()=>{
-      const max=1920;
+      const max=2560;
       let w=img.width,h=img.height;
       if(Math.max(w,h)<=max){ resolve(fr.result); return; }
       const k=max/Math.max(w,h);
