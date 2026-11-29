@@ -14,6 +14,13 @@ const PUB = fs.existsSync(path.join(__dirname, 'public'))
   : path.join(__dirname, '..', 'public');
 app.use(express.static(PUB));
 
+// страница «Посты РР4»: public/posts.html
+app.get('/posts', (req, res) => {
+  const p = path.join(PUB, 'posts.html');
+  if (fs.existsSync(p)) res.sendFile(p);
+  else res.status(404).send('Страница не найдена');
+});
+
 const PORT = process.env.PORT || 3000;
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
