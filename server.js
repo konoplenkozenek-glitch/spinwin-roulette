@@ -244,6 +244,19 @@ function randomPromoCode() {
   return 'LUCK-' + s;
 }
 
+// ====== THUMBS: хелперы для лёгких превью ======
+const PHOTO_RE = /^data:image\/(jpeg|png|webp);base64,/;
+const THUMB_MAX_LEN = 150000; // превью держим маленькими (~420px, 20-40 КБ)
+
+function parseJsonArray(str) {
+  try { const a = JSON.parse(str || 'null'); return Array.isArray(a) ? a : []; } catch (e) { return []; }
+}
+
+function cleanThumbs(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(p => typeof p === 'string' && PHOTO_RE.test(p) && p.length < THUMB_MAX_LEN).slice(0, 5);
+}
+
 // ====== РЕКОРДЫ РР4 ======
 function capitalize(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
@@ -621,6 +634,8 @@ function cleanTags(raw) {
   return list.length ? list.join(', ') : null;
 }
 
+// THUMBS: в списке отдаём только лёгкие превью (thumbs) и количество фото.
+// Полные картинки (photos) наружу не гоняем — их отдаёт /api/posts/detail
 app.get('/api/posts', async (req, res) => {
   const admin = checkAdmin(req);
   const water = String(req.query.water || '').trim();
@@ -644,13 +659,15 @@ app.get('/api/posts', async (req, res) => {
   const banned = (bl || []).map(x => x.author);
   const verified = await getVerifiedAuthors();
 
-  // Ключи правки наружу не отдаём — админ правит по своему ключу,
-  // авторы видят только свои посты через локально сохранённый токен
   res.json({
     ok: true,
     posts: (data || []).map(p => {
       const copy = Object.assign({}, p);
       delete copy.edit_token;
+      // THUMBS: полные фото в список не отдаём — только счётчик и лёгкие превью
+      const phCount = parseJsonArray(p.photos).length;
+      delete copy.photos;
+      copy.photo_count = phCount;
       return copy;
     }),
     admin: admin,
@@ -659,7 +676,24 @@ app.get('/api/posts', async (req, res) => {
   });
 });
 
+// THUMBS: один пост целиком, с полными фото — при открытии карточки или правке
+app.get('/api/posts/detail', async (req, res) => {
+  const id = parseInt(req.query.id, 10);
+  if (!id) return res.json({ ok: false });
+  const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
+  if (!p) return res.json({ ok: false });
+  const isAdm = checkAdmin(req);
+  // Неопубликованные посты видит только админ
+  if (!isAdm && !(Number(p.status) === 1 || p.status === null)) {
+    return res.json({ ok: false, error: 'hidden' });
+  }
+  const out = Object.assign({}, p);
+  delete out.edit_token;
+  res.json({ ok: true, post: out });
+});
+
 // Список водоёмов с количеством постов (лёгкий запрос без фото и текстов)
+// THUMBS: отдаём ещё и превью — первое мини-фото самого свежего поста водоёма
 app.get('/api/waters', async (req, res) => {
   try {
     const { data } = await supabase
@@ -671,10 +705,26 @@ app.get('/api/waters', async (req, res) => {
       const w = String(p.water || '').trim();
       if (w) counts[w] = (counts[w] || 0) + 1;
     });
+
+    // Свежие посты с превью — берём ограниченную выборку, чтобы ответ был лёгким
+    const { data: fresh } = await supabase
+      .from('posts')
+      .select('water, thumbs')
+      .or('status.is.null,status.eq.1')
+      .order('created_at', { ascending: false })
+      .limit(150);
+    const thumbs = {};
+    (fresh || []).forEach(p => {
+      const w = String(p.water || '').trim();
+      if (!w || thumbs[w]) return;
+      const arr = parseJsonArray(p.thumbs);
+      if (arr.length) thumbs[w] = arr[0];
+    });
+
     res.json({
       ok: true,
       waters: Object.keys(counts)
-        .map(w => ({ water: w, count: counts[w] }))
+        .map(w => ({ water: w, count: counts[w], thumb: thumbs[w] || null }))
         .sort((a, b) => b.count - a.count)
     });
   } catch (e) {
@@ -715,7 +765,9 @@ app.post('/api/posts/add', async (req, res) => {
   const tags = cleanTags(req.body.tags);
   const link = String(req.body.link || '').trim();
   let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
-  photos = photos.filter(p => /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length < 2200000);
+  photos = photos.filter(p => PHOTO_RE.test(p) && p.length < 2200000);
+  // THUMBS: лёгкие превью к посту
+  const thumbs = cleanThumbs(req.body.thumbs);
 
   if (!water) return res.json({ ok: false, error: 'no_water' });
   if (!text && !photos.length) return res.json({ ok: false, error: 'empty' });
@@ -737,6 +789,7 @@ app.post('/api/posts/add', async (req, res) => {
     water: water, author: author, text: text,
     trophy: trophy,
     photos: photos.length ? JSON.stringify(photos) : null,
+    thumbs: thumbs.length ? JSON.stringify(thumbs) : null, // THUMBS
     fish: fish, coords: coords, depth: depth,
     clip: clip, bait: bait, feed: feed,
     vid: vid, osnastka: osnastka, hook: hook, leader: leader,
@@ -799,8 +852,10 @@ app.post('/api/posts/edit', async (req, res) => {
   }
   if (req.body.photos !== undefined) {
     let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
-    photos = photos.filter(p => /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length < 2200000);
+    photos = photos.filter(p => PHOTO_RE.test(p) && p.length < 2200000);
     upd.photos = photos.length ? JSON.stringify(photos) : null;
+    // THUMBS: превью обновляем вместе с фото
+    upd.thumbs = cleanThumbs(req.body.thumbs).length ? JSON.stringify(cleanThumbs(req.body.thumbs)) : null;
   }
   if (req.body.publishAt !== undefined) {
     const ts = parseInt(req.body.publishAt, 10) || 0;
@@ -851,9 +906,12 @@ app.post('/api/posts/selfedit', async (req, res) => {
   }
   if (req.body.photos !== undefined) {
     let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
-    photos = photos.filter(x => /^data:image\/(jpeg|png|webp);base64,/.test(x) && x.length < 2200000);
+    photos = photos.filter(x => PHOTO_RE.test(x) && x.length < 2200000);
     if (!photos.length) return res.json({ ok: false, error: 'empty' });
     upd.photos = JSON.stringify(photos);
+    // THUMBS: превью обновляем вместе с фото
+    const thumbs = cleanThumbs(req.body.thumbs);
+    upd.thumbs = thumbs.length ? JSON.stringify(thumbs) : null;
   }
 
   const { error } = await supabase.from('posts').update(upd).eq('id', id);
