@@ -1295,7 +1295,9 @@ function renderUsers(){
           p = Math.min(Math.round((d - cur.from) / span * 100), 100);
           lbl = p + '% · до ' + next.name + ' ' + fmt(Math.max(next.from - d, 0)) + ' ₽';
         }
-        return '<tr><td>' + (u.username || u.telegram_id) + '</td><td>' + (u.game_nick || '—') +
+        const nick = (u.game_nick || '').replace(/"/g, '&quot;');
+        return '<tr><td>' + (u.username || u.telegram_id) + '</td><td>' +
+          '<input id="gn' + u.telegram_id + '" value="' + nick + '" maxlength="40" style="width:110px" placeholder="—">' +
           '</td><td>' + (u.hasChat ? '🔔' : '🔕') + '</td>' +
           '<td><span class="tier-badge" style="background:' + tierColor(tIdx) + '">' + (u.tierName || cur.name) + '</span></td>' +
           '<td><div class="mini-wrap"><div class="mini-bar"><div class="mini-fill" style="width:' + p + '%"></div></div>' +
@@ -1319,8 +1321,9 @@ async function clearWins(){
 async function saveUser(id){
   const spins = document.getElementById('sp' + id).value;
   const donated = document.getElementById('dn' + id).value;
+  const gameNick = document.getElementById('gn' + id).value;
   await fetch('/api/admin/update-user', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: KEY, telegramId: id, spins: spins, donated: donated }) });
+    body: JSON.stringify({ key: KEY, telegramId: id, spins: spins, donated: donated, gameNick: gameNick }) });
   toast('Сохранено ✅');
   load();
 }
