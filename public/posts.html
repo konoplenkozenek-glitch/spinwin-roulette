@@ -273,18 +273,15 @@ function currentWater(){
 
 async function load(){
   if(ADMIN_KEY){
-    // Админ по ключу грузит все посты — модерация требует видеть всё сразу
     await loadAllAdmin();
   } else {
-    // Обычный пользователь сначала видит список водоёмов
     await loadWaters();
   }
 }
 
 async function loadAllAdmin(){
-  let url = '/api/posts?key=' + encodeURIComponent(ADMIN_KEY);
   let r;
-  try { r = await fetch(url); }
+  try { r = await fetch('/api/posts?key=' + encodeURIComponent(ADMIN_KEY)); }
   catch(e){ document.getElementById('grid').innerHTML='<div class="sub">Сервер не отвечает, попробуй обновить страницу</div>'; return; }
   let j; try { j = await r.json(); } catch(e){ return; }
   if(!j.ok){ document.getElementById('grid').innerHTML='<div class="sub">Ошибка загрузки постов</div>'; return; }
@@ -349,15 +346,31 @@ function backToList(){
 }
 
 // Загрузка постов выбранного водоёма (для обычных пользователей)
-async function loadPosts(){
+// До 3 попыток: Render на бесплатном тарифе иногда просыпается долго,
+// а мобильный интернет может оборвать первый запрос
+async function loadPosts(attempt){
+  attempt = attempt || 0;
   if(ADMIN_KEY){ renderGrid(); return; }
   const water = currentWater();
   localStorage.setItem('rr4_last_water', water);
-  let r;
-  try { r = await fetch('/api/posts?water=' + encodeURIComponent(water)); }
-  catch(e){ document.getElementById('grid').innerHTML='<div class="sub">Сервер не отвечает, попробуй обновить страницу</div>'; return; }
-  let j; try { j = await r.json(); } catch(e){ return; }
-  if(!j.ok){ document.getElementById('grid').innerHTML='<div class="sub">Ошибка загрузки постов</div>'; return; }
+  let r, j;
+  try {
+    r = await fetch('/api/posts?water=' + encodeURIComponent(water) + (attempt ? '&r=' + attempt : ''));
+    j = await r.json();
+  } catch(e){
+    if(attempt < 2){ await new Promise(res => setTimeout(res, 1500)); return loadPosts(attempt + 1); }
+    VIEW = 'list';
+    document.getElementById('grid').innerHTML =
+      '<div class="sub" style="grid-column:1/-1;margin-top:30px">Сервер проснулся не сразу 😴 Нажми «🔄 Обновить» и выбери водоём ещё раз — со второй попытки зайдёт.</div>';
+    return;
+  }
+  if(!j.ok){
+    if(attempt < 2){ await new Promise(res => setTimeout(res, 1500)); return loadPosts(attempt + 1); }
+    VIEW = 'list';
+    document.getElementById('grid').innerHTML =
+      '<div class="sub" style="grid-column:1/-1;margin-top:30px">Не получилось загрузить — нажми «🔄 Обновить» и попробуй ещё раз.</div>';
+    return;
+  }
   POSTS = j.posts || []; ADMIN = !!j.admin; BANNED = j.banned || []; VERIFIED = j.verified || [];
   renderChips(); renderGrid();
 }
@@ -985,6 +998,13 @@ load();
         if (pending <= 0 && loader) loader.classList.add('hidden');
       }, 700);
       return res;
+    }, function (err) {
+      // если запрос упал — прячем шторку так же, как при успехе
+      setTimeout(function () {
+        pending--;
+        if (pending <= 0 && loader) loader.classList.add('hidden');
+      }, 700);
+      throw err;
     });
   };
 
