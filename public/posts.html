@@ -662,7 +662,6 @@ function renderCards(){
   }
 
   box.innerHTML = list.map(p => {
-    // ИСПРАВЛЕНИЕ 1: берём превью (thumbs), если полных фото (photos) нет в списке
     let photos = parsePhotos(p.photos);
     if (!photos.length && p.thumbs) {
       photos = parsePhotos(p.thumbs);
@@ -750,7 +749,6 @@ function openRecPost(id){
 // ===== Лайтбокс =====
 let LB_ID = null, LB_IDX = 0;
 
-// ИСПРАВЛЕНИЕ 2: при клике на превью подгружаем полные фото с сервера
 async function showFull(id, idx){
   const p = POSTS.find(x => x.id === id);
   if (!p) return;
@@ -769,7 +767,7 @@ async function showFull(id, idx){
         return;
       }
     }
-  } catch(e) { /* fallback */ }
+  } catch(e) { }
 
   const photos = parsePhotos(p.photos) || (p.thumbs ? parsePhotos(p.thumbs) : []);
   if (!photos.length) { toast('У этого поста нет фото'); return; }
@@ -984,7 +982,7 @@ async function submitPost(){
     feed: document.getElementById('fFeed').value,
     text: document.getElementById('fText').value,
     photos: PHOTOS,
-    thumbs: PHOTOS,           // ИСПРАВЛЕНИЕ 3: передаём превью
+    thumbs: PHOTOS,
     tags: F_TAGS.slice(),
     link: document.getElementById('fLink').value
   };
@@ -1026,7 +1024,6 @@ function openEdit(id){
   document.getElementById('ePublishAt').value = '';
   E_TAGS = parseTags(p.tags);
   renderTagPick('eTags', E_TAGS);
-  // Если в списке только превью — берём их, чтобы в редакторе были видны
   let basePhotos = parsePhotos(p.photos);
   if (!basePhotos.length && p.thumbs) basePhotos = parsePhotos(p.thumbs);
   E_PHOTOS = basePhotos;
@@ -1061,7 +1058,7 @@ async function saveEdit(){
     text: document.getElementById('eText').value,
     tags: E_TAGS.slice(),
     photos: E_PHOTOS.slice(),
-    thumbs: E_PHOTOS.slice(),  // ИСПРАВЛЕНИЕ 4: обновляем превью
+    thumbs: E_PHOTOS.slice(),
     link: document.getElementById('eLink').value
   };
   if (pubVal) body.publishAt = new Date(pubVal).getTime();
