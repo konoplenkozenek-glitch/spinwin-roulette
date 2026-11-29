@@ -635,16 +635,11 @@ function cleanTags(raw) {
 }
 
 // THUMBS: в списке отдаём только лёгкие превью (thumbs) и количество фото.
-// Полные картинки (photos) наружу не гоняем — их отдаёт /api/posts/detail
+// Полные картинки наружу не гоняем — их отдаёт /api/posts/detail.
+// Без water отдаём все опубликованные посты — режим «Все водоёмы» (как раньше).
 app.get('/api/posts', async (req, res) => {
   const admin = checkAdmin(req);
   const water = String(req.query.water || '').trim();
-
-  // Обычным пользователям — только по выбранному водоёму, «показать всё» больше нет.
-  // Админ (по ключу) по-прежнему видит всё: иначе не сможет модерировать отложенные посты.
-  if (!admin && !water) {
-    return res.status(400).json({ ok: false, error: 'no_water' });
-  }
 
   let q = supabase.from('posts')
     .select('*')
@@ -664,7 +659,7 @@ app.get('/api/posts', async (req, res) => {
     posts: (data || []).map(p => {
       const copy = Object.assign({}, p);
       delete copy.edit_token;
-      // THUMBS: полные фото в список не отдаём — только счётчик и лёгкие превью
+      // THUMBS: полные фото в список не отдаём — только счётчик (превью идут в поле thumbs)
       const phCount = parseJsonArray(p.photos).length;
       delete copy.photos;
       copy.photo_count = phCount;
@@ -706,7 +701,7 @@ app.get('/api/waters', async (req, res) => {
       if (w) counts[w] = (counts[w] || 0) + 1;
     });
 
-    // Свежие посты с превью — берём ограниченную выборку, чтобы ответ был лёгким
+    // Свежие посты с превью — ограниченная выборка, чтобы ответ оставался лёгким
     const { data: fresh } = await supabase
       .from('posts')
       .select('water, thumbs')
@@ -855,7 +850,8 @@ app.post('/api/posts/edit', async (req, res) => {
     photos = photos.filter(p => PHOTO_RE.test(p) && p.length < 2200000);
     upd.photos = photos.length ? JSON.stringify(photos) : null;
     // THUMBS: превью обновляем вместе с фото
-    upd.thumbs = cleanThumbs(req.body.thumbs).length ? JSON.stringify(cleanThumbs(req.body.thumbs)) : null;
+    const thumbs = cleanThumbs(req.body.thumbs);
+    upd.thumbs = thumbs.length ? JSON.stringify(thumbs) : null;
   }
   if (req.body.publishAt !== undefined) {
     const ts = parseInt(req.body.publishAt, 10) || 0;
