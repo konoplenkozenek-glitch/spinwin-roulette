@@ -662,7 +662,11 @@ function renderCards(){
   }
 
   box.innerHTML = list.map(p => {
-    const photos = parsePhotos(p.photos);
+    // ИСПРАВЛЕНИЕ 1: берём превью (thumbs), если полных фото (photos) нет в списке
+    let photos = parsePhotos(p.photos);
+    if (!photos.length && p.thumbs) {
+      photos = parsePhotos(p.thumbs);
+    }
     const tags = parseTags(p.tags);
     const isVer = p.author && VERIFIED.indexOf(p.author) >= 0;
     const gallery = photos.length
@@ -735,7 +739,7 @@ function openRecPost(id){
   const p = POSTS.find(x => x.id === id);
   closeRecords();
   if (p) {
-    const photos = parsePhotos(p.photos);
+    const photos = parsePhotos(p.photos) || (p.thumbs ? parsePhotos(p.thumbs) : []);
     if (photos.length) showFull(id, 0);
     else toast('У этого поста нет фото — ищи его в ленте');
   } else {
@@ -746,37 +750,53 @@ function openRecPost(id){
 // ===== Лайтбокс =====
 let LB_ID = null, LB_IDX = 0;
 
-function showFull(id, idx){
+// ИСПРАВЛЕНИЕ 2: при клике на превью подгружаем полные фото с сервера
+async function showFull(id, idx){
   const p = POSTS.find(x => x.id === id);
   if (!p) return;
-  const photos = parsePhotos(p.photos);
-  if (!photos.length) return;
+
+  try {
+    const r = await fetch('/api/posts/detail?id=' + id);
+    const j = await r.json();
+    if (j.ok && j.post) {
+      const fullPhotos = parsePhotos(j.post.photos);
+      if (fullPhotos.length) {
+        LB_ID = id;
+        LB_IDX = Math.min(idx, fullPhotos.length - 1);
+        window.FULL_PHOTOS = fullPhotos;
+        lbRenderFull();
+        document.getElementById('lightbox').classList.add('on');
+        return;
+      }
+    }
+  } catch(e) { /* fallback */ }
+
+  const photos = parsePhotos(p.photos) || (p.thumbs ? parsePhotos(p.thumbs) : []);
+  if (!photos.length) { toast('У этого поста нет фото'); return; }
   LB_ID = id; LB_IDX = idx;
-  lbRender();
+  window.FULL_PHOTOS = photos;
+  lbRenderFull();
   document.getElementById('lightbox').classList.add('on');
 }
 
-function lbRender(){
-  const p = POSTS.find(x => x.id === LB_ID);
-  if (!p) return;
-  const photos = parsePhotos(p.photos);
+function lbRenderFull(){
+  const photos = window.FULL_PHOTOS || [];
   zoomReset();
   document.getElementById('lbImg').src = photos[LB_IDX] || '';
   document.getElementById('lbCount').textContent = (LB_IDX + 1) + ' / ' + photos.length;
 }
 
 function lbNav(dir){
-  const p = POSTS.find(x => x.id === LB_ID);
-  if (!p) return;
-  const photos = parsePhotos(p.photos);
+  const photos = window.FULL_PHOTOS || [];
   if (photos.length < 2) return;
   LB_IDX = (LB_IDX + dir + photos.length) % photos.length;
-  lbRender();
+  lbRenderFull();
 }
 
 function lbClose(){
   document.getElementById('lightbox').classList.remove('on');
   document.getElementById('lbImg').src = '';
+  window.FULL_PHOTOS = [];
   zoomReset();
 }
 
@@ -964,6 +984,7 @@ async function submitPost(){
     feed: document.getElementById('fFeed').value,
     text: document.getElementById('fText').value,
     photos: PHOTOS,
+    thumbs: PHOTOS,           // ИСПРАВЛЕНИЕ 3: передаём превью
     tags: F_TAGS.slice(),
     link: document.getElementById('fLink').value
   };
@@ -1005,7 +1026,10 @@ function openEdit(id){
   document.getElementById('ePublishAt').value = '';
   E_TAGS = parseTags(p.tags);
   renderTagPick('eTags', E_TAGS);
-  E_PHOTOS = parsePhotos(p.photos);
+  // Если в списке только превью — берём их, чтобы в редакторе были видны
+  let basePhotos = parsePhotos(p.photos);
+  if (!basePhotos.length && p.thumbs) basePhotos = parsePhotos(p.thumbs);
+  E_PHOTOS = basePhotos;
   renderEditThumbs();
   document.getElementById('editOverlay').classList.add('on');
 }
@@ -1037,6 +1061,7 @@ async function saveEdit(){
     text: document.getElementById('eText').value,
     tags: E_TAGS.slice(),
     photos: E_PHOTOS.slice(),
+    thumbs: E_PHOTOS.slice(),  // ИСПРАВЛЕНИЕ 4: обновляем превью
     link: document.getElementById('eLink').value
   };
   if (pubVal) body.publishAt = new Date(pubVal).getTime();
