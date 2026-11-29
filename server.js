@@ -623,7 +623,20 @@ function cleanTags(raw) {
 
 app.get('/api/posts', async (req, res) => {
   const admin = checkAdmin(req);
-  let q = supabase.from('posts').select('*').order('created_at', { ascending: false });
+  const water = String(req.query.water || '').trim();
+
+  // Обычным пользователям — только по выбранному водоёму, «показать всё» больше нет.
+  // Админ (по ключу) по-прежнему видит всё: иначе не сможет модерировать отложенные посты.
+  if (!admin && !water) {
+    return res.status(400).json({ ok: false, error: 'no_water' });
+  }
+
+  let q = supabase.from('posts')
+    .select('*')
+    .order('created_at', { ascending: false })
+    .limit(30); // грузим не всю базу, а последние 30 постов
+
+  if (water) q = q.eq('water', water);
   if (!admin) q = q.or('status.is.null,status.eq.1');
   const { data } = await q;
 
