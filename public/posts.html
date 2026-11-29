@@ -135,7 +135,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 
 <div class="controls">
   <input class="search" id="q" placeholder="🔍 поиск: рыба, точка, автор..." oninput="renderGrid()">
-  <select class="sel" id="waterSel" onchange="renderGrid()"></select>
+  <select class="sel" id="waterSel" onchange="loadPosts()"></select>
   <select class="sel" id="sortSel" onchange="renderGrid()">
     <option value="new">Новые</option>
     <option value="views">Популярные</option>
@@ -233,14 +233,35 @@ function allWaters(){
   return WATERS.concat(extra);
 }
 
+// Какой водоём сейчас выбран (для обычных пользователей — всегда конкретный)
+function currentWater(){
+  return document.getElementById('waterSel').value || localStorage.getItem('rr4_last_water') || WATERS[0];
+}
+
 async function load(){
+  let url;
+  if(ADMIN_KEY){
+    // Админ по ключу видит все посты — иначе не сможет модерировать
+    url = '/api/posts?key=' + encodeURIComponent(ADMIN_KEY);
+  } else {
+    // Обычный пользователь грузит только выбранный водоём
+    url = '/api/posts?water=' + encodeURIComponent(currentWater());
+  }
   let r;
-  try { r = await fetch('/api/posts' + (ADMIN_KEY ? '?key='+encodeURIComponent(ADMIN_KEY) : '')); }
+  try { r = await fetch(url); }
   catch(e){ document.getElementById('grid').innerHTML='<div class="sub">Сервер не отвечает, попробуй обновить страницу</div>'; return; }
   let j; try { j = await r.json(); } catch(e){ return; }
   if(!j.ok){ document.getElementById('grid').innerHTML='<div class="sub">Ошибка загрузки постов</div>'; return; }
   POSTS = j.posts || []; ADMIN = !!j.admin; BANNED = j.banned || []; VERIFIED = j.verified || [];
   renderAdminBar(); renderFilters(); renderChips(); renderGrid();
+}
+
+// Смена водоёма в списке: перезагружаем посты только этого водоёма
+async function loadPosts(){
+  const water = currentWater();
+  if(!ADMIN_KEY) localStorage.setItem('rr4_last_water', water);
+  if(ADMIN_KEY){ renderGrid(); return; } // у админа все посты уже загружены — фильтруем локально
+  await load();
 }
 
 function renderAdminBar(){
@@ -263,11 +284,16 @@ function renderAdminBar(){
 
 function renderFilters(){
   const sel = document.getElementById('waterSel');
-  const cur = sel.value || '';
   const ws = allWaters();
-  sel.innerHTML = '<option value="">Все водоёмы</option>' +
+  let cur = sel.value || localStorage.getItem('rr4_last_water') || '';
+  if(!ADMIN){
+    // У обычных пользователей «Все водоёмы» больше нет — всегда конкретный водоём
+    if(!cur || ws.indexOf(cur)<0) cur = WATERS[0];
+  }
+  sel.innerHTML = (ADMIN ? '<option value="">Все водоёмы</option>' : '') +
     ws.map(w=>'<option value="'+esc(w)+'">'+esc(w)+'</option>').join('');
-  if(cur && ws.indexOf(cur)>=0) sel.value = cur;
+  if(cur) sel.value = cur;
+  if(!ADMIN) localStorage.setItem('rr4_last_water', sel.value || WATERS[0]);
 }
 
 function renderChips(){
@@ -671,6 +697,10 @@ async function submitPost(){
   if(j.ok){
     localStorage.setItem('rr4_last_author', payload.author);
     if(j.edit_token){ TOKENS[j.id]=j.edit_token; saveTokens(); }
+    // если пост добавлен в другой водоём — переключим страницу на него
+    if(!ADMIN_KEY && payload.water !== currentWater()){
+      localStorage.setItem('rr4_last_water', payload.water);
+    }
     toast(j.auto ? 'Пост опубликован! 🎉' : 'Пост отправлен на модерацию ✅');
     closeModal(); load();
   } else {
