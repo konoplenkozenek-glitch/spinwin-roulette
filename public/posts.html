@@ -68,6 +68,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .b-sched{background:rgba(167,139,250,.18);color:#c4b5fd;border:1px solid rgba(167,139,250,.5)}
 .photos{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
 .photos img{width:132px;height:88px;object-fit:cover;border-radius:10px;border:1px solid rgba(255,215,0,.3);cursor:zoom-in;flex-shrink:0}
+.photos-ph{display:inline-block;padding:7px 13px;border-radius:10px;background:rgba(77,184,255,.12);border:1px solid rgba(77,184,255,.4);color:#7cc4ff;font-size:11px;font-weight:700;cursor:pointer}
 .meta{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;font-size:11px}
 .m-item{display:flex;gap:4px;min-width:0}
 .m-k{color:#8a7a58;white-space:nowrap}
@@ -233,9 +234,9 @@ const TAGS = ['Фидер','Спиннинг','Поплавок','Карпфиш
 const WATERS = ['оз. Комариное','оз. Лосиное','р. Вьюнок','оз. Старый Острог','р. Белая','оз. Куори','оз. Медвежье','р. Волхов','р. Северский Донец','р. Сура','Ладожское оз.','оз. Янтарное','Ладожский архипелаг','р. Ахтуба','оз. Медное','р. Нижняя Тунгуска','р. Яма','Норвежское море'];
 let POSTS = [], ADMIN = false, BANNED = [], VERIFIED = [];
 let WATER_COUNTS = [];
-let VIEW = 'list'; // 'list' — экран выбора водоёма, 'posts' — посты выбранного водоёма
+let VIEW = 'list';
 let activeTag = null;
-let editingId = null, editingToken = null, existingPhotos = [], newPhotos = [], pickedTags = [];
+let editingId = null, editingToken = null, existingPhotos = [], newPhotos = [], existingThumbs = [], newThumbs = [], pickedTags = [];
 let TOKENS = {};
 try { TOKENS = JSON.parse(localStorage.getItem('rr4_edit_tokens') || '{}'); } catch(e) { TOKENS = {}; }
 
@@ -249,6 +250,7 @@ function esc(s){ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;')
 function toast(t){ const el=document.getElementById('toast'); el.textContent=t; el.style.display='block'; clearTimeout(el._t); el._t=setTimeout(()=>el.style.display='none',4000); }
 function fmtTime(ts){ if(!ts) return ''; const d=new Date(ts); return d.toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})+' '+d.toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}); }
 function parsePhotos(p){ try { const a=JSON.parse(p.photos||'null'); return Array.isArray(a)?a:[]; } catch(e){ return []; } }
+function parseThumbs(p){ try { const a=JSON.parse(p.thumbs||'null'); return Array.isArray(a)?a:[]; } catch(e){ return []; } }
 function isVerified(a){ return VERIFIED.indexOf(a)>=0; }
 function canEdit(p){ return ADMIN || (TOKENS[p.id] && TOKENS[p.id]!==''); }
 
@@ -346,8 +348,7 @@ function backToList(){
 }
 
 // Загрузка постов выбранного водоёма (для обычных пользователей)
-// До 3 попыток: Render на бесплатном тарифе иногда просыпается долго,
-// а мобильный интернет может оборвать первый запрос
+// До 3 попыток: Render иногда просыпается долго, мобильный интернет может оборвать запрос
 async function loadPosts(attempt){
   attempt = attempt || 0;
   if(ADMIN_KEY){ renderGrid(); return; }
@@ -404,7 +405,6 @@ function renderFilters(){
   const ws = allWaters();
   let cur = sel.value || localStorage.getItem('rr4_last_water') || '';
   if(!ADMIN){
-    // У обычных пользователей «Все водоёмы» нет — всегда конкретный водоём
     if(!cur || ws.indexOf(cur)<0) cur = WATERS[0];
   }
   sel.innerHTML = (ADMIN ? '<option value="">Все водоёмы</option>' : '') +
@@ -448,8 +448,9 @@ function renderGrid(){
   if(!list.length){ grid.innerHTML='<div class="sub" style="grid-column:1/-1;margin-top:30px">В этом водоёме постов пока нет — стань первым! 🎣</div>'; return; }
 
   grid.innerHTML = list.map(p=>{
-    const ph = parsePhotos(p);
-    const regKey = regPhotos(ph);
+    // Лёгкие превью; если их нет (старые посты) — пилюля со счётчиком фото
+    const ths = parseThumbs(p);
+    const phCount = ths.length || (Number(p.photo_count) || 0);
     const metas = [
       ['Рыба',p.fish],['Точка',p.coords],['Глубина',p.depth],['Клипса',p.clip],
       ['Наживка',p.bait],['Прикормка',p.feed],['Катушка',p.vid],['Оснастка',p.osnastka],
@@ -468,13 +469,15 @@ function renderGrid(){
       if(s===2) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'restore\')">🔄 Вернуть</button>' +
                         '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
     }
-    const photoImgs = ph.slice(0,4).map((src,i)=>
-      '<img src="'+src+'" loading="lazy"'+(i===3?' style="filter:brightness(.55)"':'')+' onclick="event.stopPropagation();openReg(\''+regKey+'\','+i+')">'
-    ).join('');
+    const photoBlock = ths.length
+      ? '<div class="photos">'+ths.slice(0,4).map((src,i)=>
+          '<img src="'+src+'" loading="lazy" onclick="event.stopPropagation();openDetail('+p.id+')">'
+        ).join('')+'</div>'
+      : (phCount ? '<div class="photos-ph" onclick="event.stopPropagation();openDetail('+p.id+')">📷 '+phCount+' фото — открыть</div>' : '');
     return '<div class="card" onclick="openDetail('+p.id+')">' +
       '<div class="card-head"><div class="card-title">'+esc(p.water)+'</div><div class="card-time">'+fmtTime(p.created_at)+'</div></div>' +
       '<div>'+(p.tags?String(p.tags).split(',').map(t=>t.trim()).filter(t=>t).map(t=>'<span class="badge b-tag" style="margin-right:4px">'+esc(t)+'</span>').join(''):'')+statusBadge(p)+'</div>' +
-      (ph.length ? '<div class="photos">'+photoImgs+'</div>' : '') +
+      photoBlock +
       (metas.length ? '<div class="meta">'+metas.map(m=>'<div class="m-item"><span class="m-k">'+m[0]+':</span><span class="m-v">'+esc(m[1])+'</span></div>').join('')+'</div>' : '') +
       (p.trophy ? '<div style="font-size:12px;color:var(--gold)">🏆 '+esc(p.trophy)+'</div>' : '') +
       (p.text ? '<div class="p-text">'+esc(p.text.length>160?p.text.slice(0,160)+'…':p.text)+'</div>' : '') +
@@ -484,10 +487,23 @@ function renderGrid(){
   }).join('');
 }
 
+// Открытие поста: подтягиваем полные фото отдельным лёгким запросом
 async function openDetail(id){
-  const p = POSTS.find(x=>x.id===id); if(!p) return;
+  const vm = document.getElementById('viewModal');
+  vm.innerHTML = '<div class="mbox"><h2>Загружаю пост...</h2><div class="sub">Подтягиваю фото в полном качестве</div></div>';
+  vm.classList.remove('hidden');
+  let j;
+  try {
+    const q = ADMIN_KEY ? '?id=' + id + '&key=' + encodeURIComponent(ADMIN_KEY) : '?id=' + id;
+    const r = await fetch('/api/posts/detail' + q);
+    j = await r.json();
+  } catch(e){ j = { ok:false }; }
+  if(!j.ok || !j.post){
+    vm.innerHTML = '<div class="mbox"><h2>Не получилось открыть пост</h2><div style="text-align:center"><div class="m-close" onclick="closeView()">Закрыть</div></div></div>';
+    return;
+  }
+  const p = j.post;
   fetch('/api/posts/view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).catch(()=>{});
-  p.views = (Number(p.views)||0)+1;
   const ph = parsePhotos(p);
   const regKey = regPhotos(ph);
   const metas = [
@@ -496,7 +512,6 @@ async function openDetail(id){
     ['Крючок',p.hook],['Поводок',p.leader]
   ].filter(m=>m[1]);
   const verified = isVerified(p.author) ? ' <span style="color:#4caf50">✔ проверенный</span>' : '';
-  const vm = document.getElementById('viewModal');
   vm.innerHTML = '<div class="mbox">' +
     '<h2>'+esc(p.water)+(p.tags?' — '+esc(p.tags):'')+'</h2>' +
     (ph.length?'<div class="big-photos">'+ph.map((src,i)=>'<img src="'+src+'" onclick="openReg(\''+regKey+'\','+i+')">').join('')+'</div>':'') +
@@ -508,7 +523,6 @@ async function openDetail(id){
     (canEdit(p)?'<div class="cbtns" style="justify-content:center"><button class="cb edit" onclick="closeView();openEdit('+p.id+')">✏️ Править пост</button></div>':'') +
     '<div style="text-align:center"><div class="m-close" onclick="closeView()">Закрыть</div></div>' +
   '</div>';
-  vm.classList.remove('hidden');
 }
 function closeView(){ document.getElementById('viewModal').classList.add('hidden'); }
 
@@ -689,7 +703,8 @@ function renderWaterSelect(selected){
 }
 
 function openAdd(){
-  editingId=null; editingToken=null; existingPhotos=[]; newPhotos=[]; pickedTags=[];
+  editingId=null; editingToken=null;
+  existingPhotos=[]; newPhotos=[]; existingThumbs=[]; newThumbs=[]; pickedTags=[];
   document.getElementById('modalTitle').textContent='Новый пост';
   document.getElementById('modeHint').textContent='После отправки получишь ключ правки — сможешь редактировать пост с этого устройства. Грузи оригинал скриншота, не пересжатое из Telegram — так фото останется чётким при увеличении.';
   ['author','fish','trophy','coords','depth','clip','bait','feed','vid','osnastka','hook','leader','link','text'].forEach(f=>{document.getElementById('f-'+f).value='';});
@@ -701,12 +716,29 @@ function openAdd(){
   document.getElementById('modal').classList.remove('hidden');
 }
 
-function openEdit(id){
-  const p = POSTS.find(x=>x.id===id); if(!p) return;
-  editingId=id;
+// Правка: сначала подтягиваем полные фото поста (в списке их больше нет),
+// чтобы при сохранении ничего не потерялось
+async function openEdit(id){
+  const known = POSTS.find(x=>x.id===id); if(!known) return;
   editingToken = TOKENS[id] || null;
   if(!editingToken && !ADMIN){ toast('У тебя нет ключа правки для этого поста'); return; }
-  existingPhotos = parsePhotos(p); newPhotos=[]; pickedTags = String(p.tags||'').split(',').map(t=>t.trim()).filter(t=>t);
+  let j;
+  try {
+    const q = ADMIN_KEY ? '?id=' + id + '&key=' + encodeURIComponent(ADMIN_KEY) : '?id=' + id;
+    const r = await fetch('/api/posts/detail' + q);
+    j = await r.json();
+  } catch(e){ j = { ok:false }; }
+  if(!j.ok || !j.post){ toast('Не получилось открыть пост для правки'); return; }
+  const p = j.post;
+  editingId = id;
+  existingPhotos = parsePhotos(p);
+  existingThumbs = parseThumbs(p);
+  // Если у старых постов превью нет — делаем на месте из полных фото
+  if(existingThumbs.length !== existingPhotos.length){
+    existingThumbs = await Promise.all(existingPhotos.map((src,i)=> existingThumbs[i] || thumbFromDataURL(src)));
+  }
+  newPhotos = []; newThumbs = [];
+  pickedTags = String(p.tags||'').split(',').map(t=>t.trim()).filter(t=>t);
   document.getElementById('modalTitle').textContent='Правка поста #' + id;
   document.getElementById('modeHint').textContent = editingToken ? 'Правка от имени автора (по сохранённому ключу).' : 'Правка от имени админа.';
   const F = {author:p.author,fish:p.fish,trophy:p.trophy,coords:p.coords,depth:p.depth,clip:p.clip,bait:p.bait,feed:p.feed,vid:p.vid,osnastka:p.osnastka,hook:p.hook,leader:p.leader,link:p.link,text:p.text};
@@ -731,11 +763,11 @@ function toggleTag(t){
 
 function renderThumbs(){
   document.getElementById('f-thumbs').innerHTML =
-    existingPhotos.map((src,i)=>'<div class="thumb"><img src="'+src+'"><button class="x" onclick="delExisting('+i+')">✕</button></div>').join('') +
-    newPhotos.map((src,i)=>'<div class="thumb"><img src="'+src+'"><button class="x" onclick="delNew('+i+')">✕</button></div>').join('');
+    existingPhotos.map((src,i)=>'<div class="thumb"><img src="'+(existingThumbs[i]||src)+'"><button class="x" onclick="delExisting('+i+')">✕</button></div>').join('') +
+    newPhotos.map((src,i)=>'<div class="thumb"><img src="'+(newThumbs[i]||src)+'"><button class="x" onclick="delNew('+i+')">✕</button></div>').join('');
 }
-function delExisting(i){ existingPhotos.splice(i,1); renderThumbs(); }
-function delNew(i){ newPhotos.splice(i,1); renderThumbs(); }
+function delExisting(i){ existingPhotos.splice(i,1); existingThumbs.splice(i,1); renderThumbs(); }
+function delNew(i){ newPhotos.splice(i,1); newThumbs.splice(i,1); renderThumbs(); }
 
 function compressImage(file){
   return new Promise(resolve=>{
@@ -755,6 +787,42 @@ function compressImage(file){
   });
 }
 
+// Лёгкое превью ~420px, вес 20–40 КБ
+function compressThumb(file){
+  return new Promise(resolve=>{
+    const img = new Image();
+    const fr = new FileReader();
+    fr.onload = ()=>{ img.onload=()=>{
+      const max=420;
+      let w=img.width,h=img.height;
+      if(Math.max(w,h)>max){ const k=max/Math.max(w,h); w=Math.round(w*k); h=Math.round(h*k); }
+      const c=document.createElement('canvas');
+      c.width=w; c.height=h;
+      c.getContext('2d').drawImage(img,0,0,w,h);
+      resolve(c.toDataURL('image/jpeg',0.62));
+    }; img.src=fr.result; };
+    fr.readAsDataURL(file);
+  });
+}
+
+// Превью из уже загруженной картинки (data URL) — для правки старых постов
+function thumbFromDataURL(src){
+  return new Promise(resolve=>{
+    const img = new Image();
+    img.onload = ()=>{
+      const max=420;
+      let w=img.width,h=img.height;
+      if(Math.max(w,h)>max){ const k=max/Math.max(w,h); w=Math.round(w*k); h=Math.round(h*k); }
+      const c=document.createElement('canvas');
+      c.width=w; c.height=h;
+      c.getContext('2d').drawImage(img,0,0,w,h);
+      resolve(c.toDataURL('image/jpeg',0.62));
+    };
+    img.onerror = ()=>resolve(src);
+    img.src = src;
+  });
+}
+
 async function addPhotos(input){
   const files = Array.from(input.files||[]);
   if(!files.length) return;
@@ -763,6 +831,7 @@ async function addPhotos(input){
   for(const f of files.slice(0,free)){
     if(!/^image\//.test(f.type)) continue;
     newPhotos.push(await compressImage(f));
+    newThumbs.push(await compressThumb(f));
   }
   input.value='';
   renderThumbs();
@@ -795,6 +864,7 @@ async function submitPost(){
   if(editingId){
     payload.id = editingId;
     payload.photos = existingPhotos.concat(newPhotos).slice(0,5);
+    payload.thumbs = existingThumbs.concat(newThumbs).slice(0,5);
     let r;
     if(editingToken){
       payload.token = editingToken;
@@ -809,6 +879,7 @@ async function submitPost(){
     return;
   }
   payload.photos = newPhotos.slice(0,5);
+  payload.thumbs = newThumbs.slice(0,5);
   const r = await fetch('/api/posts/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   const j = await r.json();
   if(j.ok){
@@ -816,7 +887,6 @@ async function submitPost(){
     if(j.edit_token){ TOKENS[j.id]=j.edit_token; saveTokens(); }
     toast(j.auto ? 'Пост опубликован! 🎉' : 'Пост отправлен на модерацию ✅');
     closeModal();
-    // Показываем посты того водоёма, куда добавили
     if(!ADMIN_KEY){
       localStorage.setItem('rr4_last_water', payload.water);
       const sel = document.getElementById('waterSel');
@@ -991,8 +1061,6 @@ load();
     pending++;
     if (loader) loader.classList.remove('hidden');
     return origFetch.apply(this, arguments).then(function (res) {
-      // отдаём результат пользователю сразу, а шторку прячем чуть позже,
-      // чтобы успела отрисоваться сетка постов
       setTimeout(function () {
         pending--;
         if (pending <= 0 && loader) loader.classList.add('hidden');
@@ -1008,7 +1076,7 @@ load();
     });
   };
 
-  // страховка: если что-то пошло не так — прячем шторку максимум через 12 секунд
+  // страховка: прячем шторку максимум через 12 секунд
   setTimeout(function () { if (loader) loader.classList.add('hidden'); }, 12000);
 })();
 </script>
