@@ -18,6 +18,14 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .add-btn{padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:linear-gradient(135deg,#FFD700,#FF8C00);color:#000;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;text-transform:uppercase;box-shadow:0 0 20px rgba(255,215,0,.4);transition:transform .2s}
 .rec-btn{padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:linear-gradient(135deg,#4db8ff,#1f6feb);color:#fff;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;text-transform:uppercase;box-shadow:0 0 20px rgba(77,184,255,.4);transition:transform .2s}
 .add-btn:active,.rec-btn:active{transform:scale(.95)}
+/* ===== КНОПКА «ОБНОВИТЬ» (добавлено) ===== */
+.btn-refresh{position:relative;overflow:hidden;padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:linear-gradient(135deg,#ff4b4b,#c40000);color:#fff;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;box-shadow:0 0 20px rgba(255,0,0,.45);transition:transform .2s;animation:refreshPulse 1.8s ease-in-out infinite}
+.btn-refresh::after{content:'';position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(120deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg);animation:refreshShine 2.6s ease-in-out infinite}
+.btn-refresh:hover{transform:scale(1.06)}
+.btn-refresh:active{transform:scale(.95)}
+@keyframes refreshPulse{0%,100%{box-shadow:0 0 12px rgba(255,0,0,.35)}50%{box-shadow:0 0 26px rgba(255,0,0,.8)}}
+@keyframes refreshShine{0%{left:-60%}55%{left:120%}100%{left:120%}}
+/* ===== КОНЕЦ КНОПКИ «ОБНОВИТЬ» ===== */
 .admin-bar{max-width:960px;margin:12px auto 0;padding:10px;border-radius:14px;background:rgba(23,15,6,.92);border:1px solid rgba(255,215,0,.5);box-shadow:0 4px 20px rgba(0,0,0,.5);position:sticky;top:8px;z-index:20;backdrop-filter:blur(6px)}
 .a-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
 .a-stat{background:#1a120b;border:1px solid rgba(255,215,0,.35);border-radius:8px;padding:5px 10px;font-size:11px;white-space:nowrap}
@@ -118,6 +126,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 <div class="sub">Рыбачьи отчёты и точки от зрителей Золотой Удачи 🎣</div>
 
 <div class="top-row">
+  <button class="btn-refresh" onclick="location.reload()">🔄 Обновить</button>
   <button class="add-btn" onclick="openAdd()">+ Добавить пост</button>
   <button class="rec-btn" onclick="openRecords()">🏆 Рекорды</button>
 </div>
