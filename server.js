@@ -6,29 +6,19 @@ const fs = require('fs');
 const { createClient } = require('@supabase/supabase-js');
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: '25mb' }));
 
-// папка public может лежать рядом с server.js или на уровень выше
 const PUB = fs.existsSync(path.join(__dirname, 'public'))
   ? path.join(__dirname, 'public')
   : path.join(__dirname, '..', 'public');
 app.use(express.static(PUB));
-
-// страница «Посты РР4»: public/posts.html
-app.get('/posts', (req, res) => {
-  const p = path.join(PUB, 'posts.html');
-  if (fs.existsSync(p)) res.sendFile(p);
-  else res.status(404).send('Страница не найдена');
-});
 
 const PORT = process.env.PORT || 3000;
 const BOT_TOKEN = process.env.BOT_TOKEN || '';
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const DA_ACCESS_TOKEN = process.env.DA_ACCESS_TOKEN || '';
 
-// Чат АДМИНА (твоя личка с ботом): выигрыши, донаты, алерты
 const ADMIN_CHAT_ID = process.env.ADMIN_CHAT_ID || '';
-// Группа: ТОЛЬКО промокод дня раз в сутки
 const GROUP_CHAT_ID = process.env.GROUP_CHAT_ID || '';
 
 const SUPABASE_URL = process.env.SUPABASE_URL || '';
@@ -36,8 +26,9 @@ const SUPABASE_KEY = process.env.SUPABASE_KEY || '';
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 // ====== НАСТРОЙКИ ======
-const DA_CUTOFF_HOURS = 24;  // обрабатывать только донаты за последние N часов
-const DAILY_PROMO_HOUR = 12; // час (по Москве) для промокода дня
+const DA_CUTOFF_HOURS = 24;
+const DAILY_PROMO_HOUR = 12;
+const VERIFIED_POSTS_COUNT = 3; // сколько опубликованных постов дают статус «проверенный»
 
 const PACKAGES = [
   { amount: 100,  spins: 1 },
@@ -46,8 +37,6 @@ const PACKAGES = [
 ];
 
 // ====== СИСТЕМА ТИТУЛОВ ======
-// При достижении порога игрок получает титул и бонус взрывов (один раз на титул).
-// Шкала в админке показывает прогресс до СЛЕДУЮЩЕГО титула.
 const TIERS = [
   { name: 'Новичок',  from: 0,      bonus: 0  },
   { name: 'Бронза',   from: 10000,  bonus: 5  },
@@ -64,7 +53,6 @@ function tierIndexFor(donated) {
   return idx;
 }
 
-// начисление титула и бонуса при переходе на новый уровень
 async function grantTier(u) {
   const d = Number(u.donated) || 0;
   const newTier = tierIndexFor(d);
@@ -84,14 +72,14 @@ async function grantTier(u) {
   return true;
 }
 
-// ====== СПИСОК НАГРАД (выпадает при взрыве) ======
+// ====== СПИСОК НАГРАД ======
 const PRIZES = [
   { name: 'Любая наживка 5 шт',   color: '#ffcf40', chance: 6.65 },
   { name: 'Приманки на выбор',    color: '#4caf50', chance: 6.65 },
   { name: '1 бутылка алкоголя',   color: '#ef4444', chance: 6.65 },
   { name: 'Кофе 500',             color: '#d2a24c', chance: 6.65 },
-  { name: 'Кофе 1000',            color: '#b78cff', chance: 6.65 },
-  { name: 'Золотая монета 1 шт',  color: '#ffa726', chance: 6.65 },
+  { name: 'Кофе 1000',            color: '#b78cff', chance: 4.5 },
+  { name: 'Золотая монета 1 шт',  color: '#ffa726', chance: 5.0 },
   { name: 'Премиум 3 дня',        color: '#4db8ff', chance: 5 },
   { name: 'Майка 10 шт',          color: '#ff6ec7', chance: 6.65 },
   { name: 'Нос 10 шт',            color: '#9e9e9e', chance: 6.65 },
@@ -100,7 +88,7 @@ const PRIZES = [
   { name: 'Дрейсена 10 шт',       color: '#4db8ff', chance: 6.65 },
   { name: 'Перловица 10 шт',      color: '#b78cff', chance: 6.65 },
   { name: 'Сбитень 10 шт',        color: '#ff7043', chance: 6.65 },
-  { name: 'Золотая монетка 2 шт', color: '#ffd54f', chance: 5 },
+  { name: 'Золотая монетка 2 шт', color: '#ffd54f', chance: 3.0 },
   { name: 'Премиум 7 дней',       color: '#4db8ff', chance: 3 },
   { name: 'Премиум 30 дней',      color: '#4caf50', chance: 0.5 },
   { name: 'Venga II 10k',         color: '#ffd54f', chance: 0.001 }
@@ -111,7 +99,6 @@ function prizeColor(name) {
   return p ? p.color : '#FFD700';
 }
 
-// выбор приза по шансам (в процентах)
 function pickPrize() {
   const total = PRIZES.reduce((s, p) => s + p.chance, 0);
   let r = Math.random() * total;
@@ -121,7 +108,6 @@ function pickPrize() {
   }
   return PRIZES[PRIZES.length - 1];
 }
-// ======================================
 
 // ====== ХЕЛПЕРЫ ======
 function verifyInitData(initData) {
@@ -172,7 +158,6 @@ async function ensureUser(tgUser, chatId) {
   return u;
 }
 
-// сохранение игрока с проверкой ошибки
 async function saveUser(u) {
   const { error } = await supabase.from('users').update({
     spins: u.spins,
@@ -200,21 +185,18 @@ function spinsForAmount(amount) {
   return total;
 }
 
-// строка игрока в формате: @ник (игровой ник: …)
 function playerLine(u) {
   return '@' + (u.username || u.telegram_id) +
     (u.game_nick ? ' (игровой ник: ' + u.game_nick + ')' : '');
 }
 
-// это сам админ? (защита от дублей уведомлений в его чат)
 function isAdminUser(u) {
   if (!ADMIN_CHAT_ID) return false;
   return String(u.chat_id || '') === String(ADMIN_CHAT_ID) ||
          String(u.telegram_id || '') === String(ADMIN_CHAT_ID);
 }
 
-// отправка в любой чат с логированием ошибок
-async function sendTelegramMessage(chatId, text) {
+async function sendTelegramMessage(chatId, text, extra) {
   if (!BOT_TOKEN || !chatId) {
     if (!chatId) console.log('TG: не задан chat_id, сообщение не отправлено: ' + text.slice(0, 40));
     return false;
@@ -223,7 +205,8 @@ async function sendTelegramMessage(chatId, text) {
     const r = await fetch('https://api.telegram.org/bot' + BOT_TOKEN + '/sendMessage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: chatId, text: text, parse_mode: 'HTML' })
+      body: JSON.stringify(Object.assign(
+        { chat_id: chatId, text: text, parse_mode: 'HTML' }, extra || {}))
     });
     if (!r.ok) {
       const body = await r.text();
@@ -236,16 +219,14 @@ async function sendTelegramMessage(chatId, text) {
   }
 }
 
-// админу (в личку от бота)
-async function notifyAdmin(text) {
+async function notifyAdmin(text, extra) {
   if (!ADMIN_CHAT_ID) {
     console.log('TG: ADMIN_CHAT_ID не задан — уведомление админу не отправлено: ' + text.slice(0, 60));
     return false;
   }
-  return sendTelegramMessage(ADMIN_CHAT_ID, text);
+  return sendTelegramMessage(ADMIN_CHAT_ID, text, extra);
 }
 
-// игроку в личку (chat_id или фолбэк telegram_id)
 async function notifyUser(u, text) {
   const target = u.chat_id || u.telegram_id;
   const ok = await sendTelegramMessage(target, text);
@@ -261,6 +242,111 @@ function randomPromoCode() {
   let s = '';
   for (let i = 0; i < 8; i++) s += chars[Math.floor(Math.random() * chars.length)];
   return 'LUCK-' + s;
+}
+
+// ====== РЕКОРДЫ РР4 ======
+function capitalize(s) {
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+// «судак 4.2 кг» -> { fish: 'судак', weight: 4.2 }
+// «карп 4200» -> { fish: 'карп', weight: 4.2 }  (число без единиц > 100 считаем граммами)
+function parseTrophy(trophy) {
+  if (!trophy) return null;
+  const t = String(trophy).replace(/,/g, '.').toLowerCase();
+  const m = t.match(/(\d+(?:\.\d+)?)\s*(кг|килограмм\w*|гр|г|грамм\w*)?/);
+  if (!m) return null;
+  let w = parseFloat(m[1]);
+  if (!w || w <= 0) return null;
+  const unit = m[2] || '';
+  if (/^г/.test(unit)) w = w / 1000;           // граммы -> кг
+  else if (!unit && w > 100) w = w / 1000;      // «4200» без единиц — граммы
+  if (w < 0.01 || w > 300) return null;         // отсев нереалистичных весов
+  let fish = t.replace(m[0], ' ')
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .replace(/\s+/g, ' ').trim();
+  return { fish: fish ? fish.slice(0, 40) : '', weight: Math.round(w * 100) / 100 };
+}
+
+function recordGroupText(rec) {
+  return '🏆 <b>НОВЫЙ РЕКОРД РР4!</b>\n\n' +
+    capitalize(rec.fish) + ' — <b>' + rec.weight_kg + ' кг</b>\n' +
+    'Автор: ' + (rec.author || 'Аноним') +
+    (rec.water ? '\nВодоём: ' + rec.water : '') +
+    '\n\n📋 Все рекорды: https://spinwin-roulette.onrender.com/posts';
+}
+
+// Проверяет трофей опубликованного поста, обновляет таблицу рекордов
+// и предлагает админу анонс в группу
+async function processPostRecord(p) {
+  try {
+    if (!p || Number(p.status) !== 1 || !p.trophy) return;
+
+    const parsed = parseTrophy(p.trophy);
+    let fishName = parsed ? parsed.fish : '';
+    if (!fishName && p.fish) fishName = String(p.fish).trim().slice(0, 40);
+    if (!fishName || !parsed || !parsed.weight) return;
+
+    const fish = fishName.toLowerCase();
+    const { data: existing } = await supabase.from('records')
+      .select('*').ilike('fish', fish).maybeSingle();
+
+    if (existing && Number(parsed.weight) <= Number(existing.weight_kg)) return;
+
+    let row;
+    if (existing) {
+      const { data } = await supabase.from('records').update({
+        weight_kg: parsed.weight,
+        author: p.author || 'Аноним',
+        water: p.water || null,
+        post_id: p.id,
+        created_at: Date.now()
+      }).eq('id', existing.id).select();
+      row = data && data[0];
+    } else {
+      const { data } = await supabase.from('records').insert({
+        fish: fish,
+        weight_kg: parsed.weight,
+        author: p.author || 'Аноним',
+        water: p.water || null,
+        post_id: p.id,
+        created_at: Date.now()
+      }).select();
+      row = data && data[0];
+    }
+    if (!row) return;
+
+    console.log('Рекорды: ' + fish + ' ' + parsed.weight + ' кг (' + (p.author || 'Аноним') + ')');
+    notifyAdmin('🏆 Новый рекорд: ' + capitalize(fish) + ' — ' + parsed.weight + ' кг, ' +
+      (p.author || 'Аноним') + ', ' + (p.water || 'без водоёма') +
+      (existing ? '\nПредыдущий рекорд: ' + existing.weight_kg + ' кг (' + (existing.author || '—') + ')' : '') +
+      '\n\nОпубликовать анонс в группу?', {
+        reply_markup: { inline_keyboard: [[
+          { text: '📢 Опубликовать в группу', callback_data: 'rec_ann:' + row.id },
+          { text: '✖️ Не надо', callback_data: 'rec_skip:' + row.id }
+        ]]}
+      });
+  } catch (e) {
+    console.log('Рекорды: ошибка обработки поста -> ' + e.message);
+  }
+}
+
+// ====== ПРОВЕРЕННЫЕ АВТОРЫ ======
+// Автор с VERIFIED_POSTS_COUNT+ опубликованными постами и не в бане
+async function getVerifiedAuthors() {
+  try {
+    const { data: pub } = await supabase.from('posts').select('author').eq('status', 1);
+    const counts = {};
+    (pub || []).forEach(p => {
+      const a = (p.author || '').trim();
+      if (a && a !== 'Аноним') counts[a] = (counts[a] || 0) + 1;
+    });
+    const { data: bl } = await supabase.from('banned_authors').select('author');
+    const bannedSet = new Set((bl || []).map(x => (x.author || '').toLowerCase()));
+    return Object.keys(counts).filter(a => counts[a] >= VERIFIED_POSTS_COUNT && !bannedSet.has(a.toLowerCase()));
+  } catch (e) {
+    return [];
+  }
 }
 
 // ====== API МИНИ-АППА ======
@@ -308,7 +394,6 @@ app.post('/api/spin', async (req, res) => {
   const prize = pickPrize();
   console.log('Взрыв: игрок ' + playerLine(u) + ' (' + u.telegram_id + ') -> ' + prize.name);
 
-  // история выигрышей для админки
   const { error: winErr } = await supabase.from('wins').insert({
     telegram_id: String(u.telegram_id),
     username: u.username || '',
@@ -323,9 +408,7 @@ app.post('/api/spin', async (req, res) => {
     'Выпало: «' + prize.name + '»\n' +
     'Круток осталось: ' + u.spins;
 
-  // игроку в личку
   const sentToPlayer = await notifyUser(u, spinText);
-  // админу — только если это НЕ сам админ (иначе дубль в его чате)
   if (!sentToPlayer || !isAdminUser(u)) {
     notifyAdmin(spinText);
   }
@@ -346,8 +429,14 @@ app.post('/api/redeem-promo', async (req, res) => {
   if (promo.used_by) return res.json({ ok: false, error: 'used' });
 
   await supabase.from('promos')
-    .update({ used_by: String(u.telegram_id), used_at: Date.now() })
+    .update({
+      used_by: String(u.telegram_id),
+      used_username: u.username || u.telegram_id,
+      used_game_nick: u.game_nick || null,
+      used_at: Date.now()
+    })
     .eq('code', code);
+
   u.spins = Number(u.spins) + (promo.spins || 1);
   await saveUser(u);
 
@@ -375,18 +464,15 @@ app.get('/api/admin/data', async (req, res) => {
 
   const { data: users } = await supabase
     .from('users').select('*').order('donated', { ascending: false });
-  // показываем только НЕобработанные и НЕскрытые (0 = новые, 2 = скрытые)
   const { data: unrecognized } = await supabase
     .from('donations').select('*').eq('recognized', 0)
     .order('ts', { ascending: false }).limit(20);
   const { data: lastDonation } = await supabase
     .from('donations').select('*').order('ts', { ascending: false }).limit(1);
-  // история выигрышей: свежие сверху
   const { data: wins } = await supabase
     .from('wins').select('*').order('ts', { ascending: false }).limit(50);
   let { data: promos } = await supabase
     .from('promos').select('*').order('code', { ascending: true }).limit(50);
-  // технические маркеры промокода дня не показываем
   promos = (promos || []).filter(p => !String(p.code).startsWith('DAY-'));
 
   const totalDonated = (users || []).reduce((s, u) => s + Number(u.donated || 0), 0);
@@ -420,7 +506,6 @@ app.post('/api/admin/update-user', async (req, res) => {
   if (req.body.donated !== undefined && req.body.donated !== '') u.donated = parseInt(req.body.donated, 10) || 0;
   if (req.body.gameNick) u.game_nick = String(req.body.gameNick).slice(0, 40);
   await saveUser(u);
-  // при ручной правке суммы тоже проверяем титул
   await grantTier(u);
   res.json({ ok: true });
 });
@@ -448,7 +533,7 @@ app.post('/api/admin/create-promo', async (req, res) => {
   if (!code) return res.json({ ok: false });
   const spins = parseInt(req.body.spins, 10) || 1;
   const { error } = await supabase.from('promos').insert({ code: code, spins: spins });
-  res.json({ ok: !error, error: error ? 'exists' : undefined });
+  res.json({ ok: !error, error: error ? 'exists' : undefined, code: code });
 });
 
 app.post('/api/admin/delete-promo', async (req, res) => {
@@ -458,7 +543,6 @@ app.post('/api/admin/delete-promo', async (req, res) => {
   res.json({ ok: true });
 });
 
-// ручная очистка истории выигрышей
 app.post('/api/admin/clear-wins', async (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   const { error } = await supabase.from('wins').delete().neq('id', 0);
@@ -490,14 +574,12 @@ app.post('/api/admin/resolve-donation', async (req, res) => {
   res.json({ ok: true, spins: spins });
 });
 
-// скрыть один донат из админки (запись остаётся в базе — донат больше не перепридёт)
 app.post('/api/admin/delete-donation', async (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   await supabase.from('donations').update({ recognized: 2 }).eq('id', req.body.donationId);
   res.json({ ok: true });
 });
 
-// скрыть все нераспознанные разом (маркеры остаются — повторно не придут)
 app.post('/api/admin/clear-donations', async (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   await supabase.from('donations').update({ recognized: 2 }).eq('recognized', 0);
@@ -520,17 +602,350 @@ app.post('/api/admin/broadcast', async (req, res) => {
   res.json({ ok: true, sent: sent });
 });
 
-// тест: проверка личных уведомлений админу
-// https://твой-адрес.onrender.com/api/test-admin?key=ТВОЙ_ADMIN_KEY
 app.get('/api/test-admin', (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   notifyAdmin('🧪 Тест личных уведомлений — если видишь это, всё настроено!');
   res.json({ ok: true, admin: ADMIN_CHAT_ID || '(ADMIN_CHAT_ID не задан)' });
 });
 
+// ====== ПОСТЫ РР4: веб-интерфейс и API ======
+app.get('/posts', (req, res) => {
+  res.sendFile(path.join(PUB, 'posts.html'));
+});
+
+const TAGS_LIST = ['Фидер','Спиннинг','Поплавок','Карпфишинг','Зимняя','Троллинг','Донка','Ночная'];
+
+function cleanTags(raw) {
+  if (!Array.isArray(raw)) return null;
+  const list = raw.map(t => String(t).slice(0, 20)).filter(t => TAGS_LIST.includes(t)).slice(0, 4);
+  return list.length ? list.join(', ') : null;
+}
+
+app.get('/api/posts', async (req, res) => {
+  const admin = checkAdmin(req);
+  let q = supabase.from('posts').select('*').order('created_at', { ascending: false });
+  if (!admin) q = q.or('status.is.null,status.eq.1');
+  const { data } = await q;
+
+  const { data: bl } = await supabase.from('banned_authors').select('author');
+  const banned = (bl || []).map(x => x.author);
+  const verified = await getVerifiedAuthors();
+
+  // Ключи правки наружу не отдаём — админ правит по своему ключу,
+  // авторы видят только свои посты через локально сохранённый токен
+  res.json({
+    ok: true,
+    posts: (data || []).map(p => {
+      const copy = Object.assign({}, p);
+      delete copy.edit_token;
+      return copy;
+    }),
+    admin: admin,
+    banned: admin ? banned : [],
+    verified: verified
+  });
+});
+
+app.get('/api/posts/records', async (req, res) => {
+  const { data } = await supabase
+    .from('records').select('*').order('weight_kg', { ascending: false });
+  res.json({ ok: true, records: data || [] });
+});
+
+app.post('/api/posts/view', async (req, res) => {
+  const id = parseInt(req.body.id, 10);
+  if (!id) return res.json({ ok: false });
+  const { data: p } = await supabase.from('posts').select('views').eq('id', id).maybeSingle();
+  if (!p) return res.json({ ok: false });
+  await supabase.from('posts').update({ views: (Number(p.views) || 0) + 1 }).eq('id', id);
+  res.json({ ok: true });
+});
+
+app.post('/api/posts/add', async (req, res) => {
+  const water = String(req.body.water || '').trim();
+  const text = String(req.body.text || '').trim().slice(0, 1200);
+  const author = String(req.body.author || '').trim().slice(0, 40) || 'Аноним';
+  const trophy = String(req.body.trophy || '').trim().slice(0, 80) || null;
+  const fish = String(req.body.fish || '').trim().slice(0, 60) || null;
+  const coords = String(req.body.coords || '').trim().slice(0, 120) || null;
+  const depth = String(req.body.depth || '').trim().slice(0, 40) || null;
+  const clip = String(req.body.clip || '').trim().slice(0, 40) || null;
+  const bait = String(req.body.bait || '').trim().slice(0, 80) || null;
+  const feed = String(req.body.feed || '').trim().slice(0, 80) || null;
+  const vid = String(req.body.vid || '').trim().slice(0, 60) || null;
+  const osnastka = String(req.body.osnastka || '').trim().slice(0, 60) || null;
+  const hook = String(req.body.hook || '').trim().slice(0, 80) || null;
+  const leader = String(req.body.leader || '').trim().slice(0, 120) || null;
+  const tags = cleanTags(req.body.tags);
+  const link = String(req.body.link || '').trim();
+  let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
+  photos = photos.filter(p => /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length < 2200000);
+
+  if (!water) return res.json({ ok: false, error: 'no_water' });
+  if (!text && !photos.length) return res.json({ ok: false, error: 'empty' });
+  if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
+
+  // Чёрный список авторов
+  const { data: bannedRow } = await supabase
+    .from('banned_authors').select('author').ilike('author', author).maybeSingle();
+  if (bannedRow) return res.json({ ok: false, error: 'banned' });
+
+  // Автоодобрение: 3+ опубликованных поста и не в бане -> публикуем сразу
+  const verified = await getVerifiedAuthors();
+  const autoPublish = verified.indexOf(author) >= 0;
+
+  // Секретный ключ правки — выдаётся автору поста
+  const editToken = crypto.randomBytes(12).toString('hex');
+
+  const { data: inserted, error } = await supabase.from('posts').insert({
+    water: water, author: author, text: text,
+    trophy: trophy,
+    photos: photos.length ? JSON.stringify(photos) : null,
+    fish: fish, coords: coords, depth: depth,
+    clip: clip, bait: bait, feed: feed,
+    vid: vid, osnastka: osnastka, hook: hook, leader: leader,
+    tags: tags,
+    link: link || null,
+    status: autoPublish ? 1 : 0,
+    edit_token: editToken,
+    created_at: Date.now()
+  }).select();
+
+  if (!error) {
+    const post = inserted && inserted[0];
+    if (autoPublish) {
+      notifyAdmin('✅ Авто-публикация: ' + author + ' (проверенный автор)\nВодоём: ' + water +
+        (fish ? '\nРыба: ' + fish : '') +
+        (trophy ? '\nТрофей: ' + trophy : '') +
+        (photos.length ? '\nФото: ' + photos.length + ' шт.' : ''));
+      if (post) processPostRecord(post);
+    } else {
+      notifyAdmin('📝 Новый пост на модерацию!\nВодоём: ' + water +
+        '\nАвтор: ' + author +
+        (fish ? '\nРыба: ' + fish : '') +
+        (trophy ? '\nТрофей: ' + trophy : '') +
+        (coords ? '\nТочка: ' + coords : '') +
+        (tags ? '\nСнасти: ' + tags : '') +
+        (photos.length ? '\nФото: ' + photos.length + ' шт.' : '') +
+        (text ? '\nТекст: ' + text.slice(0, 100) : ''));
+    }
+  }
+  res.json({ ok: !error, auto: autoPublish,
+    id: inserted && inserted[0] ? inserted[0].id : null,
+    edit_token: editToken });
+});
+
+app.post('/api/posts/edit', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const id = parseInt(req.body.id, 10);
+  if (!id) return res.json({ ok: false });
+
+  const upd = {};
+  if (req.body.water !== undefined) upd.water = String(req.body.water).trim().slice(0, 60);
+  if (req.body.author !== undefined) upd.author = String(req.body.author).trim().slice(0, 40) || 'Аноним';
+  if (req.body.trophy !== undefined) upd.trophy = String(req.body.trophy).trim().slice(0, 80) || null;
+  if (req.body.fish !== undefined) upd.fish = String(req.body.fish).trim().slice(0, 60) || null;
+  if (req.body.coords !== undefined) upd.coords = String(req.body.coords).trim().slice(0, 120) || null;
+  if (req.body.depth !== undefined) upd.depth = String(req.body.depth).trim().slice(0, 40) || null;
+  if (req.body.clip !== undefined) upd.clip = String(req.body.clip).trim().slice(0, 40) || null;
+  if (req.body.bait !== undefined) upd.bait = String(req.body.bait).trim().slice(0, 80) || null;
+  if (req.body.feed !== undefined) upd.feed = String(req.body.feed).trim().slice(0, 80) || null;
+  if (req.body.vid !== undefined) upd.vid = String(req.body.vid).trim().slice(0, 60) || null;
+  if (req.body.osnastka !== undefined) upd.osnastka = String(req.body.osnastka).trim().slice(0, 60) || null;
+  if (req.body.hook !== undefined) upd.hook = String(req.body.hook).trim().slice(0, 80) || null;
+  if (req.body.leader !== undefined) upd.leader = String(req.body.leader).trim().slice(0, 120) || null;
+  if (req.body.text !== undefined) upd.text = String(req.body.text).trim().slice(0, 1200);
+  if (req.body.tags !== undefined) upd.tags = cleanTags(req.body.tags);
+  if (req.body.link !== undefined) {
+    const link = String(req.body.link).trim();
+    if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
+    upd.link = link || null;
+  }
+  if (req.body.photos !== undefined) {
+    let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
+    photos = photos.filter(p => /^data:image\/(jpeg|png|webp);base64,/.test(p) && p.length < 2200000);
+    upd.photos = photos.length ? JSON.stringify(photos) : null;
+  }
+  if (req.body.publishAt !== undefined) {
+    const ts = parseInt(req.body.publishAt, 10) || 0;
+    if (ts > Date.now()) {
+      upd.publish_at = ts;
+      upd.status = 3; // отложенный
+    }
+  }
+
+  const { error } = await supabase.from('posts').update(upd).eq('id', id);
+
+  // Если правкой автор стал проверенным и пост опубликован — проверим рекорд
+  if (!error) {
+    const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
+    if (p) processPostRecord(p);
+  }
+  res.json({ ok: !error });
+});
+
+// Правка поста самим автором по секретному токену
+app.post('/api/posts/selfedit', async (req, res) => {
+  const id = parseInt(req.body.id, 10);
+  const token = String(req.body.token || '').trim();
+  if (!id || !token) return res.json({ ok: false, error: 'auth' });
+  const { data: p } = await supabase.from('posts')
+    .select('id').eq('id', id).eq('edit_token', token).maybeSingle();
+  if (!p) return res.json({ ok: false, error: 'auth' });
+
+  const upd = {};
+  if (req.body.water !== undefined) upd.water = String(req.body.water).trim().slice(0, 60);
+  if (req.body.trophy !== undefined) upd.trophy = String(req.body.trophy).trim().slice(0, 80) || null;
+  if (req.body.fish !== undefined) upd.fish = String(req.body.fish).trim().slice(0, 60) || null;
+  if (req.body.coords !== undefined) upd.coords = String(req.body.coords).trim().slice(0, 120) || null;
+  if (req.body.depth !== undefined) upd.depth = String(req.body.depth).trim().slice(0, 40) || null;
+  if (req.body.clip !== undefined) upd.clip = String(req.body.clip).trim().slice(0, 40) || null;
+  if (req.body.bait !== undefined) upd.bait = String(req.body.bait).trim().slice(0, 80) || null;
+  if (req.body.feed !== undefined) upd.feed = String(req.body.feed).trim().slice(0, 80) || null;
+  if (req.body.vid !== undefined) upd.vid = String(req.body.vid).trim().slice(0, 60) || null;
+  if (req.body.osnastka !== undefined) upd.osnastka = String(req.body.osnastka).trim().slice(0, 60) || null;
+  if (req.body.hook !== undefined) upd.hook = String(req.body.hook).trim().slice(0, 80) || null;
+  if (req.body.leader !== undefined) upd.leader = String(req.body.leader).trim().slice(0, 120) || null;
+  if (req.body.text !== undefined) upd.text = String(req.body.text).trim().slice(0, 1200);
+  if (req.body.tags !== undefined) upd.tags = cleanTags(req.body.tags);
+  if (req.body.link !== undefined) {
+    const link = String(req.body.link).trim();
+    if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
+    upd.link = link || null;
+  }
+  if (req.body.photos !== undefined) {
+    let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
+    photos = photos.filter(x => /^data:image\/(jpeg|png|webp);base64,/.test(x) && x.length < 2200000);
+    if (!photos.length) return res.json({ ok: false, error: 'empty' });
+    upd.photos = JSON.stringify(photos);
+  }
+
+  const { error } = await supabase.from('posts').update(upd).eq('id', id);
+  res.json({ ok: !error });
+});
+
+app.post('/api/posts/moderate', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const id = parseInt(req.body.id, 10);
+  if (req.body.action === 'approve') {
+    await supabase.from('posts').update({ status: 1 }).eq('id', id);
+    const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
+    if (p) processPostRecord(p);
+  }
+  if (req.body.action === 'hide') await supabase.from('posts').update({ status: 2 }).eq('id', id);
+  if (req.body.action === 'restore') await supabase.from('posts').update({ status: 0 }).eq('id', id);
+  if (req.body.action === 'delete') await supabase.from('posts').delete().eq('id', id);
+  res.json({ ok: true });
+});
+
+app.post('/api/posts/bulk', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const action = req.body.action;
+  if (action === 'approve_all') {
+    const { data: toPub } = await supabase.from('posts').select('id').in('status', [0, 3]);
+    await supabase.from('posts').update({ status: 1 }).in('status', [0, 3]);
+    for (const row of (toPub || [])) {
+      const { data: p } = await supabase.from('posts').select('*').eq('id', row.id).maybeSingle();
+      if (p) processPostRecord(p);
+    }
+  }
+  if (action === 'delete_pending') await supabase.from('posts').delete().in('status', [0, 3]);
+  if (action === 'delete_all') await supabase.from('posts').delete().neq('id', 0);
+  res.json({ ok: true });
+});
+
+app.post('/api/posts/announce', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const { data: p } = await supabase.from('posts')
+    .select('*').eq('id', parseInt(req.body.id, 10)).maybeSingle();
+  if (!p) return res.json({ ok: false, error: 'no_post' });
+  if (!GROUP_CHAT_ID) return res.json({ ok: false, error: 'no_chat' });
+
+  let msg = '🔥 <b>Новый пост на «Постах РР4»!</b>\n\n🌊 <b>' + p.water + '</b>';
+  if (p.fish) msg += '\n🎯 Рыба: ' + p.fish;
+  if (p.trophy) msg += '\n🏆 Трофей: ' + p.trophy;
+  if (p.coords) msg += '\n📍 Точка: ' + p.coords;
+  if (p.tags) msg += '\n🏷 ' + p.tags;
+  if (p.text) msg += '\n\n' + p.text.slice(0, 200);
+  msg += '\n\n👀 Все посты: https://spinwin-roulette.onrender.com/posts';
+
+  const ok = await sendTelegramMessage(GROUP_CHAT_ID, msg);
+  res.json({ ok: ok });
+});
+
+app.post('/api/posts/ban', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const author = String(req.body.author || '').trim().slice(0, 40);
+  if (!author || author === 'Аноним') return res.json({ ok: false, error: 'bad_author' });
+  await supabase.from('banned_authors').upsert({ author: author, created_at: Date.now() });
+  // заодно удаляем его посты с проверки
+  await supabase.from('posts').delete().eq('status', 0).ilike('author', author);
+  res.json({ ok: true });
+});
+
+app.post('/api/posts/unban', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const author = String(req.body.author || '').trim();
+  await supabase.from('banned_authors').delete().eq('author', author);
+  res.json({ ok: true });
+});
+
+// ====== ОТЛОЖЕННАЯ ПУБЛИКАЦИЯ ======
+async function publishScheduledPosts() {
+  try {
+    const { data: due } = await supabase.from('posts')
+      .select('id').eq('status', 3).lte('publish_at', Date.now());
+    for (const p of (due || [])) {
+      await supabase.from('posts').update({ status: 1 }).eq('id', p.id);
+      console.log('Посты РР4: отложенный пост #' + p.id + ' опубликован по расписанию');
+      const { data: full } = await supabase.from('posts').select('*').eq('id', p.id).maybeSingle();
+      if (full) processPostRecord(full);
+    }
+  } catch (e) { /* повторим на следующем проходе */ }
+}
+setInterval(publishScheduledPosts, 60 * 1000);
+publishScheduledPosts();
+
 // ====== СБОР CHAT_ID ЧЕРЕЗ БОТА ======
 let tgOffset = 0;
 let getUpdatesBroken = false;
+
+// Обработка кнопок «Опубликовать в группу / Не надо» под анонсом рекорда
+async function handleRecordCallback(cb) {
+  try {
+    const data = String(cb.data || '');
+    if (!data.startsWith('rec_ann:') && !data.startsWith('rec_skip:')) return;
+    const recId = parseInt(data.split(':')[1], 10);
+    if (!recId) return;
+
+    const { data: rec } = await supabase.from('records').select('*').eq('id', recId).maybeSingle();
+    if (!rec) {
+      await sendTelegramMessage(cb.message.chat.id, 'Рекорд не найден (уже обновлён?).');
+      return;
+    }
+
+    if (data.startsWith('rec_ann:')) {
+      if (GROUP_CHAT_ID) {
+        const ok = await sendTelegramMessage(GROUP_CHAT_ID, recordGroupText(rec));
+        await sendTelegramMessage(cb.message.chat.id,
+          ok ? '📢 Анонс рекорда отправлен в группу!' : 'Не отправилось — проверь GROUP_CHAT_ID.');
+      } else {
+        await sendTelegramMessage(cb.message.chat.id, 'Не задан GROUP_CHAT_ID на Render.');
+      }
+    } else {
+      await sendTelegramMessage(cb.message.chat.id, 'Ок, анонс не отправляем 🤫');
+    }
+
+    await fetch('https://api.telegram.org/bot' + BOT_TOKEN + '/answerCallbackQuery', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ callback_query_id: cb.id })
+    });
+  } catch (e) {
+    console.log('TG: ошибка обработки кнопки рекорда -> ' + e.message);
+  }
+}
+
 async function pollBotUpdates() {
   if (!BOT_TOKEN || getUpdatesBroken) return;
   try {
@@ -545,13 +960,18 @@ async function pollBotUpdates() {
     }
     for (const upd of (j.result || [])) {
       if (upd.update_id >= tgOffset) tgOffset = upd.update_id + 1;
+
+      if (upd.callback_query) {
+        await handleRecordCallback(upd.callback_query);
+        continue;
+      }
+
       const msg = upd.message;
       if (!msg || !msg.chat) continue;
 
       if (msg.chat.type === 'private' && msg.from) {
         console.log('TG: личное сообщение от "' + (msg.from.username || msg.from.first_name || '?') +
           '", chat_id = ' + msg.chat.id + ' (если это ты — вставь это число в ADMIN_CHAT_ID)');
-        // создаём игрока, если его ещё нет, и в любом случае сохраняем chat_id
         await ensureUser(msg.from, String(msg.chat.id));
       }
     }
@@ -560,16 +980,15 @@ async function pollBotUpdates() {
 setInterval(pollBotUpdates, 15000);
 pollBotUpdates();
 
-// ====== ПРОМОКОД ДНЯ (раз в сутки в группу) ======
+// ====== ПРОМОКОД ДНЯ ======
 async function maybePostDailyPromo() {
   if (!GROUP_CHAT_ID) return;
   try {
-    const now = new Date(Date.now() + 3 * 3600 * 1000); // московское время (UTC+3)
+    const now = new Date(Date.now() + 3 * 3600 * 1000);
     const dateStr = now.toISOString().slice(0, 10);
     const hour = now.getUTCHours();
     if (hour < DAILY_PROMO_HOUR) return;
 
-    // маркер на дату — защита от повтора
     const markerCode = 'DAY-' + dateStr;
     const { data: marker } = await supabase
       .from('promos').select('code').eq('code', markerCode).maybeSingle();
@@ -603,7 +1022,7 @@ async function pollDonations() {
     const j1 = await r1.json();
     const batches = [j1.data || []];
     if (j1.meta && j1.meta.last_page > 1) {
-      await new Promise(res => setTimeout(res, 1100)); // лимит DA: 1 запрос в секунду
+      await new Promise(res => setTimeout(res, 1100));
       const r2 = await fetch('https://www.donationalerts.com/api/v1/alerts/donations?page=' + j1.meta.last_page, {
         headers: { Authorization: 'Bearer ' + DA_ACCESS_TOKEN }
       });
@@ -615,7 +1034,6 @@ async function pollDonations() {
     const list = batches.flat();
 
     for (const d of list) {
-      // игнорируем старые донаты — обрабатываем только свежие
       if (d.created_at) {
         const created = new Date(d.created_at).getTime();
         if (created && created < Date.now() - DA_CUTOFF_HOURS * 3600 * 1000) continue;
@@ -695,8 +1113,7 @@ function getAdminHtml() {
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Админка — Золотая Удача</title>
-<style>
-body{font-family:sans-serif;background:#111;color:#eee;padding:16px;max-width:960px;margin:0 auto}
+<style>body{font-family:sans-serif;background:#111;color:#eee;padding:16px;max-width:960px;margin:0 auto}
 h1{color:#FFD700;font-size:20px}
 h2{color:#FFD700;font-size:15px;margin-top:18px}
 table{width:100%;border-collapse:collapse;font-size:13px}
@@ -736,6 +1153,10 @@ input,textarea{background:#1a1a1a;color:#eee;border:1px solid #444;border-radius
   <div class="stat"><div class="num" id="stPlayers">0</div><div class="lbl">игроков</div></div>
   <div class="stat"><div class="num" id="stSpins">0</div><div class="lbl">взрывов у игроков</div></div>
   <div class="stat"><div class="num" id="stWins">0</div><div class="lbl">выигрышей (последние 50)</div></div>
+  <div class="stat" id="lastDonationStat" style="display:none; min-width:200px; border-color:rgba(255,140,0,.6)">
+    <div class="num" id="ldAmount">0 ₽</div>
+    <div class="lbl" id="ldDetails">—</div>
+  </div>
 </div>
 
 <div class="progress-wrap">
@@ -743,7 +1164,6 @@ input,textarea{background:#1a1a1a;color:#eee;border:1px solid #444;border-radius
   <div class="progress-label" id="progLabel"></div>
 </div>
 
-<h2>💵 Последний донат</h2><div id="lastDonation">—</div>
 <h2>🏆 Выигрыши <span class="muted">(лента, свежие сверху)</span></h2>
 <div id="wins" class="scroll-box">—</div>
 <h2>⚠️ Нераспознанные донаты</h2><div id="unrecognized">—</div>
@@ -775,7 +1195,7 @@ const TIERS = [
 ];
 let USERS = [];
 function fmt(n){return Number(n).toLocaleString('ru-RU')}
-function toast(t){const el=document.getElementById('toast');el.textContent=t;el.style.display='block';setTimeout(function(){el.style.display='none'},2500)}
+function toast(t){const el=document.getElementById('toast');el.textContent=t;el.style.display='block';setTimeout(function(){el.style.display='none'},4000)}
 function timeStr(ts){
   if(!ts) return '—';
   const d = new Date(ts);
@@ -801,16 +1221,22 @@ async function load(){
   document.getElementById('stSpins').textContent = fmt(j.totalSpins);
   document.getElementById('stWins').textContent = j.wins.length;
 
+  const ld = j.lastDonation;
+  const ldStat = document.getElementById('lastDonationStat');
+  if (ld) {
+    ldStat.style.display = 'block';
+    document.getElementById('ldAmount').textContent = ld.amount + ' ₽';
+    document.getElementById('ldDetails').textContent = 'от ' + (ld.username || '?') + ' → +' + ld.spins_added + ' 💣' + (ld.recognized ? '' : ' (НЕ РАСПОЗНАН)');
+    document.getElementById('ldAmount').style.color = ld.recognized ? '#FFD700' : '#ef4444';
+  } else {
+    ldStat.style.display = 'none';
+  }
+
   const fill = document.getElementById('progFill');
   const label = document.getElementById('progLabel');
   const pct = Math.min(Math.round(j.totalDonated / 10000 * 100), 100);
   fill.style.width = pct + '%';
   label.textContent = 'Общий сбор: ' + fmt(j.totalDonated) + ' ₽ — цель 10 000 ₽ собрана на ' + pct + '%';
-
-  const ld = j.lastDonation;
-  document.getElementById('lastDonation').innerHTML = ld
-    ? '<div class="stat" style="display:inline-block"><div class="num">' + ld.amount + ' ₽</div><div class="lbl">от ' + (ld.username || '?') + ' → +' + ld.spins_added + ' взрывов' + (ld.recognized ? '' : ' (НЕ РАСПОЗНАН)') + '</div></div>'
-    : 'Пока донатов не было';
 
   document.getElementById('wins').innerHTML = j.wins.length
     ? '<div style="margin-bottom:6px"><button class="gray" onclick="clearWins()">🧹 Очистить историю выигрышей</button></div>' +
@@ -834,9 +1260,17 @@ async function load(){
   renderUsers();
   document.getElementById('promos').innerHTML = j.promos.length
     ? '<table><tr><th>Код</th><th>Взрывов</th><th>Использован</th><th></th></tr>' +
-      j.promos.map(p => '<tr><td style="font-family:monospace">' + p.code + '</td><td>' + p.spins + '</td><td>' +
-        (p.used_by ? 'да (' + p.used_by + ')' : 'нет') + '</td><td>' +
-        '<button class="gray" onclick="delPromo(\\'' + p.code + '\\')">✕</button></td></tr>').join('') + '</table>'
+      j.promos.map(p => {
+        let usedInfo = 'нет';
+        if (p.used_by) {
+          const displayName = p.used_username ? ('@' + p.used_username) : p.used_by;
+          const gameNick = p.used_game_nick ? (' (' + p.used_game_nick + ')') : '';
+          usedInfo = 'да (' + displayName + gameNick + ')';
+        }
+        return '<tr><td style="font-family:monospace">' + p.code + '</td><td>' + p.spins + '</td><td>' +
+          usedInfo + '</td><td>' +
+          '<button class="gray" onclick="delPromo(\\'' + p.code + '\\')">✕</button></td></tr>';
+      }).join('') + '</table>'
     : 'Нет промокодов';
 }
 
@@ -920,7 +1354,10 @@ async function createPromo(){
   const r = await fetch('/api/admin/create-promo', { method:'POST', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ key: KEY, code: code, spins: +spins }) });
   const j = await r.json();
-  if (j.ok) { toast('Промокод создан ✅'); document.getElementById('promoCode').value=''; }
+  if (j.ok) {
+    toast('Ручной промокод дня: ' + j.code);
+    document.getElementById('promoCode').value='';
+  }
   else toast('Такой код уже есть');
   load();
 }
@@ -930,7 +1367,7 @@ async function generatePromo(){
     body: JSON.stringify({ key: KEY, spins: +spins }) });
   const j = await r.json();
   if (j.ok) {
-    toast('Код: ' + j.code);
+    toast('Ручной промокод дня: ' + j.code);
     navigator.clipboard && navigator.clipboard.writeText(j.code);
   }
   load();
@@ -1022,3 +1459,6 @@ setInterval(load, 15000);
 app.listen(PORT, () => {
   console.log('Золотая Удача запущена на порту ' + PORT);
 });
+
+// ====== БОТ «ПОСТЫ РР4» ======
+require('./bot');
