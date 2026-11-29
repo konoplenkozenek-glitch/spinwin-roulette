@@ -17,15 +17,14 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .top-row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:16px}
 .add-btn{padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:linear-gradient(135deg,#FFD700,#FF8C00);color:#000;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;text-transform:uppercase;box-shadow:0 0 20px rgba(255,215,0,.4);transition:transform .2s}
 .rec-btn{padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:linear-gradient(135deg,#4db8ff,#1f6feb);color:#fff;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;text-transform:uppercase;box-shadow:0 0 20px rgba(77,184,255,.4);transition:transform .2s}
-.add-btn:active,.rec-btn:active{transform:scale(.95)}
-/* ===== КНОПКА «ОБНОВИТЬ» (добавлено) ===== */
+.btn-back{padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:#333;color:#eee;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;transition:transform .2s}
+.add-btn:active,.rec-btn:active,.btn-back:active{transform:scale(.95)}
 .btn-refresh{position:relative;overflow:hidden;padding:13px 22px;border:none;border-radius:14px;cursor:pointer;background:linear-gradient(135deg,#ff4b4b,#c40000);color:#fff;font-family:'Unbounded',sans-serif;font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.5px;box-shadow:0 0 20px rgba(255,0,0,.45);transition:transform .2s;animation:refreshPulse 1.8s ease-in-out infinite}
 .btn-refresh::after{content:'';position:absolute;top:0;left:-60%;width:40%;height:100%;background:linear-gradient(120deg,transparent,rgba(255,255,255,.55),transparent);transform:skewX(-20deg);animation:refreshShine 2.6s ease-in-out infinite}
 .btn-refresh:hover{transform:scale(1.06)}
 .btn-refresh:active{transform:scale(.95)}
 @keyframes refreshPulse{0%,100%{box-shadow:0 0 12px rgba(255,0,0,.35)}50%{box-shadow:0 0 26px rgba(255,0,0,.8)}}
 @keyframes refreshShine{0%{left:-60%}55%{left:120%}100%{left:120%}}
-/* ===== КОНЕЦ КНОПКИ «ОБНОВИТЬ» ===== */
 .admin-bar{max-width:960px;margin:12px auto 0;padding:10px;border-radius:14px;background:rgba(23,15,6,.92);border:1px solid rgba(255,215,0,.5);box-shadow:0 4px 20px rgba(0,0,0,.5);position:sticky;top:8px;z-index:20;backdrop-filter:blur(6px)}
 .a-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:center}
 .a-stat{background:#1a120b;border:1px solid rgba(255,215,0,.35);border-radius:8px;padding:5px 10px;font-size:11px;white-space:nowrap}
@@ -46,6 +45,16 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .chip:hover{border-color:rgba(77,184,255,.7);color:#fff}
 .chip.active{background:linear-gradient(135deg,#4db8ff,#1f6feb);color:#fff;border-color:#4db8ff;box-shadow:0 0 10px rgba(77,184,255,.4)}
 .chip .n{opacity:.65;font-size:9px;margin-left:3px}
+.water-hint{max-width:1100px;margin:24px auto 0;padding:10px 14px;background:rgba(26,18,11,.9);border:1px solid rgba(255,215,0,.4);border-radius:12px;color:var(--gold);font-size:12px;font-weight:600}
+.water-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;max-width:1100px;margin:14px auto 0;text-align:left}
+.w-tile{background:linear-gradient(160deg,rgba(26,18,11,.95),rgba(15,10,5,.95));border:1px solid rgba(255,215,0,.35);border-radius:16px;padding:16px;cursor:pointer;transition:transform .15s,border-color .15s;display:flex;flex-direction:column;gap:8px;min-height:92px}
+.w-tile:hover{transform:translateY(-2px);border-color:rgba(255,215,0,.7)}
+.w-tile:active{transform:scale(.97)}
+.w-name{color:var(--gold);font-weight:800;font-size:13px;text-transform:uppercase;letter-spacing:.5px;line-height:1.35}
+.w-cnt{font-size:11px;color:#b8a878}
+.w-cnt b{color:#4db8ff;font-size:13px}
+.w-tile.empty{opacity:.5}
+.w-tile .go{margin-top:auto;font-size:10px;color:#7cc4ff;text-transform:uppercase;letter-spacing:.5px}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;max-width:1200px;margin:18px auto 0;text-align:left}
 .card{background:linear-gradient(160deg,rgba(26,18,11,.95),rgba(15,10,5,.95));border:1px solid rgba(255,215,0,.35);border-radius:16px;padding:12px;box-shadow:0 4px 24px rgba(0,0,0,.55);display:flex;flex-direction:column;gap:8px;transition:transform .15s,border-color .15s;cursor:pointer}
 .card:hover{transform:translateY(-2px);border-color:rgba(255,215,0,.7)}
@@ -127,13 +136,14 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 
 <div class="top-row">
   <button class="btn-refresh" onclick="location.reload()">🔄 Обновить</button>
+  <button class="btn-back" id="backBtn" style="display:none" onclick="backToList()">← К списку водоёмов</button>
   <button class="add-btn" onclick="openAdd()">+ Добавить пост</button>
   <button class="rec-btn" onclick="openRecords()">🏆 Рекорды</button>
 </div>
 
 <div id="adminBar" class="admin-bar" style="display:none"></div>
 
-<div class="controls">
+<div class="controls" id="controlsWrap" style="display:none">
   <input class="search" id="q" placeholder="🔍 поиск: рыба, точка, автор..." oninput="renderGrid()">
   <select class="sel" id="waterSel" onchange="loadPosts()"></select>
   <select class="sel" id="sortSel" onchange="renderGrid()">
@@ -141,7 +151,7 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
     <option value="views">Популярные</option>
   </select>
 </div>
-<div id="tagChips" class="chips"></div>
+<div id="tagChips" class="chips" style="display:none"></div>
 
 <div id="grid" class="grid"></div>
 
@@ -210,6 +220,8 @@ const ADMIN_KEY = new URLSearchParams(location.search).get('key') || '';
 const TAGS = ['Фидер','Спиннинг','Поплавок','Карпфишинг','Зимняя','Троллинг','Донка','Ночная'];
 const WATERS = ['оз. Комариное','оз. Лосиное','р. Вьюнок','оз. Старый Острог','р. Белая','оз. Куори','оз. Медвежье','р. Волхов','р. Северский Донец','р. Сура','Ладожское оз.','оз. Янтарное','Ладожский архипелаг','р. Ахтуба','оз. Медное','р. Нижняя Тунгуска','р. Яма','Норвежское море'];
 let POSTS = [], ADMIN = false, BANNED = [], VERIFIED = [];
+let WATER_COUNTS = [];
+let VIEW = 'list'; // 'list' — экран выбора водоёма, 'posts' — посты выбранного водоёма
 let activeTag = null;
 let editingId = null, editingToken = null, existingPhotos = [], newPhotos = [], pickedTags = [];
 let TOKENS = {};
@@ -228,40 +240,120 @@ function parsePhotos(p){ try { const a=JSON.parse(p.photos||'null'); return Arra
 function isVerified(a){ return VERIFIED.indexOf(a)>=0; }
 function canEdit(p){ return ADMIN || (TOKENS[p.id] && TOKENS[p.id]!==''); }
 
-function allWaters(){
-  const extra = Array.from(new Set(POSTS.map(p=>p.water).filter(w=>w && WATERS.indexOf(w)<0)));
-  return WATERS.concat(extra);
+function pluralPosts(n){
+  if(!n) return 'пока пусто';
+  const m10 = n % 10, m100 = n % 100;
+  if(m10 === 1 && m100 !== 11) return n + ' пост';
+  if(m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return n + ' поста';
+  return n + ' постов';
 }
 
-// Какой водоём сейчас выбран (для обычных пользователей — всегда конкретный)
+function allWaters(){
+  const extra = new Set();
+  POSTS.forEach(p => { if(p.water) extra.add(p.water); });
+  WATER_COUNTS.forEach(w => { if(w.water) extra.add(w.water); });
+  return WATERS.concat(Array.from(extra).filter(w => WATERS.indexOf(w) < 0));
+}
+
 function currentWater(){
   return document.getElementById('waterSel').value || localStorage.getItem('rr4_last_water') || WATERS[0];
 }
 
 async function load(){
-  let url;
   if(ADMIN_KEY){
-    // Админ по ключу видит все посты — иначе не сможет модерировать
-    url = '/api/posts?key=' + encodeURIComponent(ADMIN_KEY);
+    // Админ по ключу грузит все посты — модерация требует видеть всё сразу
+    await loadAllAdmin();
   } else {
-    // Обычный пользователь грузит только выбранный водоём
-    url = '/api/posts?water=' + encodeURIComponent(currentWater());
+    // Обычный пользователь сначала видит список водоёмов
+    await loadWaters();
   }
+}
+
+async function loadAllAdmin(){
+  let url = '/api/posts?key=' + encodeURIComponent(ADMIN_KEY);
   let r;
   try { r = await fetch(url); }
   catch(e){ document.getElementById('grid').innerHTML='<div class="sub">Сервер не отвечает, попробуй обновить страницу</div>'; return; }
   let j; try { j = await r.json(); } catch(e){ return; }
   if(!j.ok){ document.getElementById('grid').innerHTML='<div class="sub">Ошибка загрузки постов</div>'; return; }
   POSTS = j.posts || []; ADMIN = !!j.admin; BANNED = j.banned || []; VERIFIED = j.verified || [];
+  VIEW = 'posts';
+  document.getElementById('controlsWrap').style.display = 'flex';
+  document.getElementById('tagChips').style.display = 'flex';
+  document.getElementById('backBtn').style.display = 'none';
   renderAdminBar(); renderFilters(); renderChips(); renderGrid();
 }
 
-// Смена водоёма в списке: перезагружаем посты только этого водоёма
+async function loadWaters(){
+  try {
+    const r = await fetch('/api/waters');
+    const j = await r.json();
+    WATER_COUNTS = (j && j.waters) || [];
+  } catch(e){ WATER_COUNTS = []; }
+  VIEW = 'list';
+  renderFilters();
+  renderWaterList();
+}
+
+function renderWaterList(){
+  const grid = document.getElementById('grid');
+  const counts = {};
+  WATER_COUNTS.forEach(w => { counts[w.water] = w.count; });
+  const ws = allWaters();
+  grid.innerHTML =
+    '<div class="water-hint" style="grid-column:1/-1">👇 Выбери водоём — откроются посты именно по нему</div>' +
+    '<div class="water-tiles" style="grid-column:1/-1">' +
+      ws.map(w => {
+        const c = counts[w] || 0;
+        return '<div class="w-tile' + (c ? '' : ' empty') + '" onclick="openWater(\'' + esc(w) + '\')">' +
+          '<div class="w-name">' + esc(w) + '</div>' +
+          '<div class="w-cnt"><b>' + (c || '—') + '</b> ' + (c ? pluralPosts(c) : '') + '</div>' +
+          '<div class="go">' + (c ? 'открыть →' : 'нажми, чтобы заглянуть') + '</div>' +
+        '</div>';
+      }).join('') +
+    '</div>';
+}
+
+async function openWater(w){
+  localStorage.setItem('rr4_last_water', w);
+  const sel = document.getElementById('waterSel');
+  const has = Array.from(sel.options).some(o => o.value === w);
+  if(!has) sel.insertAdjacentHTML('beforeend', '<option value="' + esc(w) + '">' + esc(w) + '</option>');
+  sel.value = w;
+  VIEW = 'posts';
+  document.getElementById('controlsWrap').style.display = 'flex';
+  document.getElementById('tagChips').style.display = 'flex';
+  document.getElementById('backBtn').style.display = 'inline-block';
+  await loadPosts();
+}
+
+function backToList(){
+  VIEW = 'list';
+  document.getElementById('controlsWrap').style.display = 'none';
+  document.getElementById('tagChips').style.display = 'none';
+  document.getElementById('backBtn').style.display = 'none';
+  activeTag = null;
+  loadWaters();
+}
+
+// Загрузка постов выбранного водоёма (для обычных пользователей)
 async function loadPosts(){
+  if(ADMIN_KEY){ renderGrid(); return; }
   const water = currentWater();
-  if(!ADMIN_KEY) localStorage.setItem('rr4_last_water', water);
-  if(ADMIN_KEY){ renderGrid(); return; } // у админа все посты уже загружены — фильтруем локально
-  await load();
+  localStorage.setItem('rr4_last_water', water);
+  let r;
+  try { r = await fetch('/api/posts?water=' + encodeURIComponent(water)); }
+  catch(e){ document.getElementById('grid').innerHTML='<div class="sub">Сервер не отвечает, попробуй обновить страницу</div>'; return; }
+  let j; try { j = await r.json(); } catch(e){ return; }
+  if(!j.ok){ document.getElementById('grid').innerHTML='<div class="sub">Ошибка загрузки постов</div>'; return; }
+  POSTS = j.posts || []; ADMIN = !!j.admin; BANNED = j.banned || []; VERIFIED = j.verified || [];
+  renderChips(); renderGrid();
+}
+
+// Обновление после добавления/правки/модерации
+async function refresh(){
+  if(ADMIN_KEY) await loadAllAdmin();
+  else await loadPosts();
 }
 
 function renderAdminBar(){
@@ -287,13 +379,12 @@ function renderFilters(){
   const ws = allWaters();
   let cur = sel.value || localStorage.getItem('rr4_last_water') || '';
   if(!ADMIN){
-    // У обычных пользователей «Все водоёмы» больше нет — всегда конкретный водоём
+    // У обычных пользователей «Все водоёмы» нет — всегда конкретный водоём
     if(!cur || ws.indexOf(cur)<0) cur = WATERS[0];
   }
   sel.innerHTML = (ADMIN ? '<option value="">Все водоёмы</option>' : '') +
     ws.map(w=>'<option value="'+esc(w)+'">'+esc(w)+'</option>').join('');
   if(cur) sel.value = cur;
-  if(!ADMIN) localStorage.setItem('rr4_last_water', sel.value || WATERS[0]);
 }
 
 function renderChips(){
@@ -315,6 +406,7 @@ function statusBadge(p){
 }
 
 function renderGrid(){
+  if(VIEW==='list' && !ADMIN_KEY) return;
   const q = (document.getElementById('q').value||'').toLowerCase();
   const sort = document.getElementById('sortSel').value;
   const wSel = document.getElementById('waterSel').value;
@@ -328,7 +420,7 @@ function renderGrid(){
   else list.sort((a,b)=>(Number(b.created_at)||0)-(Number(a.created_at)||0));
 
   const grid = document.getElementById('grid');
-  if(!list.length){ grid.innerHTML='<div class="sub" style="grid-column:1/-1;margin-top:30px">Постов пока нет — стань первым! 🎣</div>'; return; }
+  if(!list.length){ grid.innerHTML='<div class="sub" style="grid-column:1/-1;margin-top:30px">В этом водоёме постов пока нет — стань первым! 🎣</div>'; return; }
 
   grid.innerHTML = list.map(p=>{
     const ph = parsePhotos(p);
@@ -687,7 +779,7 @@ async function submitPost(){
       r = await fetch('/api/posts/edit',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
     }
     const j = await r.json();
-    if(j.ok){ toast('Изменения сохранены ✅'); closeModal(); load(); }
+    if(j.ok){ toast('Изменения сохранены ✅'); closeModal(); refresh(); }
     else toast(j.error==='auth'?'Нет доступа к правке':(j.error==='bad_link'?'Ссылка должна начинаться с http':'Не сохранилось, попробуй ещё'));
     return;
   }
@@ -697,12 +789,21 @@ async function submitPost(){
   if(j.ok){
     localStorage.setItem('rr4_last_author', payload.author);
     if(j.edit_token){ TOKENS[j.id]=j.edit_token; saveTokens(); }
-    // если пост добавлен в другой водоём — переключим страницу на него
-    if(!ADMIN_KEY && payload.water !== currentWater()){
-      localStorage.setItem('rr4_last_water', payload.water);
-    }
     toast(j.auto ? 'Пост опубликован! 🎉' : 'Пост отправлен на модерацию ✅');
-    closeModal(); load();
+    closeModal();
+    // Показываем посты того водоёма, куда добавили
+    if(!ADMIN_KEY){
+      localStorage.setItem('rr4_last_water', payload.water);
+      const sel = document.getElementById('waterSel');
+      const has = Array.from(sel.options).some(o => o.value === payload.water);
+      if(!has) sel.insertAdjacentHTML('beforeend', '<option value="' + esc(payload.water) + '">' + esc(payload.water) + '</option>');
+      sel.value = payload.water;
+      VIEW = 'posts';
+      document.getElementById('controlsWrap').style.display = 'flex';
+      document.getElementById('tagChips').style.display = 'flex';
+      document.getElementById('backBtn').style.display = 'inline-block';
+    }
+    refresh();
   } else {
     if(j.error==='banned') toast('Ты в списке забаненных — пост не примут');
     else if(j.error==='no_water') toast('Выбери водоём!');
@@ -715,7 +816,7 @@ async function moderate(id, action){
   if(action==='delete' && !confirm('Удалить пост навсегда?')) return;
   await fetch('/api/posts/moderate',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({key:ADMIN_KEY,id:id,action:action})});
-  load();
+  refresh();
 }
 async function announce(id){
   const r = await fetch('/api/posts/announce',{method:'POST',headers:{'Content-Type':'application/json'},
@@ -728,20 +829,20 @@ async function bulk(action){
   if(action==='delete_all' && !confirm('Удалить ВСЕ посты?! Это необратимо.')) return;
   await fetch('/api/posts/bulk',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({key:ADMIN_KEY,action:action})});
-  load();
+  refresh();
 }
 async function ban(author){
   if(!confirm('Забанить автора "'+author+'"? Его посты с модерации будут удалены.')) return;
   await fetch('/api/posts/ban',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({key:ADMIN_KEY,author:author})});
   toast('Автор забанен');
-  load();
+  refresh();
 }
 async function unban(author){
   await fetch('/api/posts/unban',{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({key:ADMIN_KEY,author:author})});
   toast('Разбанен');
-  load();
+  refresh();
 }
 
 async function openRecords(){
@@ -859,7 +960,7 @@ load();
   var origFetch = window.fetch;
   window.fetch = function () {
     var url = String(arguments[0] || '');
-    if (url.indexOf('/api/posts') === -1) {
+    if (url.indexOf('/api/posts') === -1 && url.indexOf('/api/waters') === -1) {
       return origFetch.apply(this, arguments);
     }
     pending++;
