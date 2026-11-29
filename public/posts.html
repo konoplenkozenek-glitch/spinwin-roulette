@@ -57,8 +57,11 @@ h1{color:var(--gold);font-size:20px;text-transform:uppercase;letter-spacing:1px;
 .b-pending{background:rgba(255,200,0,.18);color:#ffd54f;border:1px solid rgba(255,200,0,.5)}
 .b-hidden{background:rgba(239,68,68,.18);color:#f87171;border:1px solid rgba(239,68,68,.5)}
 .b-sched{background:rgba(167,139,250,.18);color:#c4b5fd;border:1px solid rgba(167,139,250,.5)}
-.photos{display:flex;gap:6px;overflow-x:auto;padding-bottom:2px}
-.photos img{width:132px;height:88px;object-fit:cover;border-radius:10px;border:1px solid rgba(255,215,0,.3);cursor:zoom-in;flex-shrink:0}
+/* ===== ПРЕВЬЮ НА КАРТОЧКЕ: одна картинка ===== */
+.photos{position:relative;display:block}
+.photos img{width:100%;height:160px;object-fit:cover;object-position:center;border-radius:10px;border:1px solid rgba(255,215,0,.3);cursor:zoom-in;display:block}
+.ph-count{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.65);color:var(--gold);font-size:10px;font-weight:800;padding:3px 9px;border-radius:10px;border:1px solid rgba(255,215,0,.4);pointer-events:none}
+/* ===== КОНЕЦ ПРЕВЬЮ ===== */
 .meta{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;font-size:11px}
 .m-item{display:flex;gap:4px;min-width:0}
 .m-k{color:#8a7a58;white-space:nowrap}
@@ -231,6 +234,13 @@ function parsePhotos(p){ try { const a=JSON.parse(p.photos||'null'); return Arra
 function isVerified(a){ return VERIFIED.indexOf(a)>=0; }
 function canEdit(p){ return ADMIN || (TOKENS[p.id] && TOKENS[p.id]!==''); }
 
+/* Полный список фото поста для лупы: серверное превью + все вложенные фото */
+function fullPhotoList(p){
+  const ph = parsePhotos(p);
+  if(p.preview && ph.indexOf(p.preview)<0) return [p.preview].concat(ph);
+  return ph;
+}
+
 function allWaters(){
   const extra = Array.from(new Set(POSTS.map(p=>p.water).filter(w=>w && WATERS.indexOf(w)<0)));
   return WATERS.concat(extra);
@@ -309,7 +319,9 @@ function renderGrid(){
 
   grid.innerHTML = list.map(p=>{
     const ph = parsePhotos(p);
-    const regKey = regPhotos(ph);
+    const zoomList = fullPhotoList(p);
+    const regKey = regPhotos(zoomList);
+    const firstSrc = zoomList[0] || '';
     const metas = [
       ['Рыба',p.fish],['Точка',p.coords],['Глубина',p.depth],['Клипса',p.clip],
       ['Наживка',p.bait],['Прикормка',p.feed],['Катушка',p.vid],['Оснастка',p.osnastka],
@@ -327,15 +339,18 @@ function renderGrid(){
                         '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
       if(s===2) btns += '<button class="cb back" onclick="event.stopPropagation();moderate('+p.id+',\'restore\')">🔄 Вернуть</button>' +
                         '<button class="cb del" onclick="event.stopPropagation();moderate('+p.id+',\'delete\')">🗑 Удалить</button>';
+      /* Кнопка «Сделать превью» — у любого поста с фото, где превью ещё нет */
       if(ph.length && !p.preview) btns += '<button class="cb img" onclick="event.stopPropagation();makePreview('+p.id+')">🖼 Сделать превью</button>';
     }
-    const photoImgs = ph.slice(0,4).map((src,i)=>
-      '<img src="'+src+'" loading="lazy"'+(i===3?' style="filter:brightness(.55)"':'')+' onclick="event.stopPropagation();openReg(\''+regKey+'\','+i+')">'
-    ).join('');
+    /* На карточке — одна картинка-превью (серверное превью или первое фото), бейдж с числом фото */
+    const photosBlock = firstSrc
+      ? '<div class="photos"><img src="'+firstSrc+'" loading="lazy" alt="'+esc(p.water)+'" onclick="event.stopPropagation();openReg(\''+regKey+'\',0)">' +
+        (ph.length>1 ? '<span class="ph-count">📷 '+ph.length+'</span>' : '') + '</div>'
+      : '';
     return '<div class="card" onclick="openDetail('+p.id+')">' +
       '<div class="card-head"><div class="card-title">'+esc(p.water)+'</div><div class="card-time">'+fmtTime(p.created_at)+'</div></div>' +
       '<div>'+(p.tags?String(p.tags).split(',').map(t=>t.trim()).filter(t=>t).map(t=>'<span class="badge b-tag" style="margin-right:4px">'+esc(t)+'</span>').join(''):'')+statusBadge(p)+'</div>' +
-      (ph.length ? '<div class="photos">'+photoImgs+'</div>' : '') +
+      photosBlock +
       (metas.length ? '<div class="meta">'+metas.map(m=>'<div class="m-item"><span class="m-k">'+m[0]+':</span><span class="m-v">'+esc(m[1])+'</span></div>').join('')+'</div>' : '') +
       (p.trophy ? '<div style="font-size:12px;color:var(--gold)">🏆 '+esc(p.trophy)+'</div>' : '') +
       (p.text ? '<div class="p-text">'+esc(p.text.length>160?p.text.slice(0,160)+'…':p.text)+'</div>' : '') +
@@ -349,7 +364,7 @@ async function openDetail(id){
   const p = POSTS.find(x=>x.id===id); if(!p) return;
   fetch('/api/posts/view',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:id})}).catch(()=>{});
   p.views = (Number(p.views)||0)+1;
-  const ph = parsePhotos(p);
+  const ph = fullPhotoList(p);
   const regKey = regPhotos(ph);
   const metas = [
     ['Рыба',p.fish],['Точка',p.coords],['Глубина',p.depth],['Клипса',p.clip],
@@ -360,7 +375,7 @@ async function openDetail(id){
   const vm = document.getElementById('viewModal');
   vm.innerHTML = '<div class="mbox">' +
     '<h2>'+esc(p.water)+(p.tags?' — '+esc(p.tags):'')+'</h2>' +
-    (ph.length?'<div class="big-photos">'+ph.map((src,i)=>'<img src="'+src+'" onclick="openReg(\''+regKey+'\','+i+')">').join('')+'</div>':'') +
+    (ph.length?'<div class="big-photos">'+ph.map((src,i)=>'<img src="'+src+'" loading="lazy" onclick="openReg(\''+regKey+'\','+i+')">').join('')+'</div>':'') +
     (metas.length?'<div class="d-meta">'+metas.map(m=>'<div><span style="color:#8a7a58">'+m[0]+':</span> '+esc(m[1])+'</div>').join('')+'</div>':'') +
     (p.trophy?'<div style="color:var(--gold);font-weight:800;margin-bottom:10px">🏆 '+esc(p.trophy)+'</div>':'') +
     (p.text?'<div class="p-text">'+esc(p.text)+'</div>':'') +
