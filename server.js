@@ -659,6 +659,29 @@ app.get('/api/posts', async (req, res) => {
   });
 });
 
+// Список водоёмов с количеством постов (лёгкий запрос без фото и текстов)
+app.get('/api/waters', async (req, res) => {
+  try {
+    const { data } = await supabase
+      .from('posts')
+      .select('water')
+      .or('status.is.null,status.eq.1');
+    const counts = {};
+    (data || []).forEach(p => {
+      const w = String(p.water || '').trim();
+      if (w) counts[w] = (counts[w] || 0) + 1;
+    });
+    res.json({
+      ok: true,
+      waters: Object.keys(counts)
+        .map(w => ({ water: w, count: counts[w] }))
+        .sort((a, b) => b.count - a.count)
+    });
+  } catch (e) {
+    res.json({ ok: true, waters: [] });
+  }
+});
+
 app.get('/api/posts/records', async (req, res) => {
   const { data } = await supabase
     .from('records').select('*').order('weight_kg', { ascending: false });
