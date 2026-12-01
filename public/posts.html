@@ -558,7 +558,6 @@ function cardPhotos(p){
 }
 
 // ===== Сжатие фото =====
-// maxSide и quality задаются отдельно: для полного фото 1280/0.75, для превью 320/0.6
 function compress(file, maxSide, quality){
   return new Promise((resolve) => {
     const img = new Image();
@@ -616,7 +615,6 @@ function renderThumbs(){
 }
 function removePhoto(i){ PHOTOS.splice(i,1); THUMBS.splice(i,1); renderThumbs(); }
 
-// ---- Фото в правке поста ----
 async function pickEditFiles(){
   const files = Array.from(document.getElementById('eFiles').files || []);
   document.getElementById('eFiles').value = '';
@@ -755,7 +753,6 @@ function renderCards(){
     return;
   }
 
-  // Показываем порциями — телефон не рисует сотни карточек за раз
   const visible = list.slice(0, shownCount);
   let html = visible.map(p => {
     const photos = cardPhotos(p);
@@ -826,7 +823,7 @@ function renderRecords(){
     box.innerHTML = '<div class="rec-empty">Рекордов пока нет — укажи трофей в посте, и он появится здесь</div>';
     return;
   }
-  box.innerHTML = RECORDS.map(r =>
+  box.innerHTML = RECORDS.map((r, i) =>
     '<div class="rec-row">'+
       '<span class="fish">'+esc(r.fish)+'</span>'+
       '<span class="kg">'+r.weight_kg+' кг</span>'+
@@ -835,408 +832,24 @@ function renderRecords(){
       '<span class="wtr">'+esc(r.water||'')+'</span>'+
       '<span class="dt">'+timeStr(r.created_at)+'</span>'+
       (r.post_id ? '<button class="go" onclick="openRecPost('+r.post_id+')">Пост</button>' : '')+
+      (IS_ADMIN ? '<button class="go" style="background:#4db8ff;color:#000" onclick="recEdit('+i+')">✎</button>'+
+        '<button class="go" style="background:#ef4444;color:#fff" onclick="recDelete('+i+')">✕</button>' : '')+
     '</div>').join('');
 }
-function openRecPost(id){
-  const p = POSTS.find(x => x.id === id);
-  closeRecords();
-  if (p) {
-    if (cardPhotos(p).length || p.has_photos) showFull(id, 0);
-    else toast('У этого поста нет фото — ищи его в ленте');
-  } else {
-    toast('Пост не найден — возможно, удалён');
-  }
-}
 
-// ===== Лайтбокс =====
-let LB_ID = null, LB_IDX = 0;
-
-async function showFull(id, idx){
-  const p = POSTS.find(x => x.id === id);
-  if (!p) return;
-
-  // Полные фото тянем отдельным запросом — в ленте их больше нет
-  try {
-    const r = await fetch('/api/posts/detail?id=' + id);
-    const j = await r.json();
-    if (j.ok && j.post) {
-      const fullPhotos = parsePhotos(j.post.photos);
-      if (fullPhotos.length) {
-        LB_ID = id;
-        LB_IDX = Math.min(idx, fullPhotos.length - 1);
-        window.FULL_PHOTOS = fullPhotos;
-        lbRenderFull();
-        document.getElementById('lightbox').classList.add('on');
-        return;
-      }
-    }
-  } catch(e) { }
-
-  const photos = cardPhotos(p);
-  if (!photos.length) { toast('У этого поста нет фото'); return; }
-  LB_ID = id; LB_IDX = idx;
-  window.FULL_PHOTOS = photos;
-  lbRenderFull();
-  document.getElementById('lightbox').classList.add('on');
-}
-
-function lbRenderFull(){
-  const photos = window.FULL_PHOTOS || [];
-  zoomReset();
-  document.getElementById('lbImg').src = photos[LB_IDX] || '';
-  document.getElementById('lbCount').textContent = (LB_IDX + 1) + ' / ' + photos.length;
-}
-
-function lbNav(dir){
-  const photos = window.FULL_PHOTOS || [];
-  if (photos.length < 2) return;
-  LB_IDX = (LB_IDX + dir + photos.length) % photos.length;
-  lbRenderFull();
-}
-
-function lbClose(){
-  document.getElementById('lightbox').classList.remove('on');
-  document.getElementById('lbImg').src = '';
-  window.FULL_PHOTOS = [];
-  zoomReset();
-}
-
-// ===== Пинч-зум и перетаскивание =====
-let zScale = 1, zTx = 0, zTy = 0;
-let pinchStartDist = 0, pinchStartScale = 1;
-let panStartX = 0, panStartY = 0, panStartTx = 0, panStartTy = 0;
-let lastTapTime = 0;
-const lbEl = document.getElementById('lightbox');
-const lbImg = document.getElementById('lbImg');
-
-function zoomApply(){
-  lbImg.style.transform = 'translate(' + zTx + 'px,' + zTy + 'px) scale(' + zScale + ')';
-}
-function zoomReset(){
-  zScale = 1; zTx = 0; zTy = 0;
-  zoomApply();
-}
-function touchDist(e){
-  const dx = e.touches[0].clientX - e.touches[1].clientX;
-  const dy = e.touches[0].clientY - e.touches[1].clientY;
-  return Math.hypot(dx, dy);
-}
-function zoomClampPan(){
-  if (zScale <= 1) { zTx = 0; zTy = 0; return; }
-  const w = lbImg.clientWidth  * zScale;
-  const h = lbImg.clientHeight * zScale;
-  const maxX = Math.max((w - window.innerWidth)  / 2, 0);
-  const maxY = Math.max((h - window.innerHeight) / 2, 0);
-  if (zTx >  maxX) zTx =  maxX;
-  if (zTx < -maxX) zTx = -maxX;
-  if (zTy >  maxY) zTy =  maxY;
-  if (zTy < -maxY) zTy = -maxY;
-}
-
-lbEl.addEventListener('touchstart', (e) => {
-  if (e.touches.length === 2) {
-    pinchStartDist = touchDist(e);
-    pinchStartScale = zScale;
-  } else if (e.touches.length === 1) {
-    panStartX = e.touches[0].clientX;
-    panStartY = e.touches[0].clientY;
-    panStartTx = zTx;
-    panStartTy = zTy;
-    const now = Date.now();
-    if (now - lastTapTime < 300) {
-      if (zScale > 1) zoomReset();
-      else { zScale = 2.5; zoomApply(); }
-      lastTapTime = 0;
-      return;
-    }
-    lastTapTime = now;
-  }
-}, { passive:false });
-
-lbEl.addEventListener('touchmove', (e) => {
-  e.preventDefault();
-  if (e.touches.length === 2) {
-    const d = touchDist(e);
-    if (pinchStartDist > 0) {
-      zScale = Math.min(Math.max(pinchStartScale * d / pinchStartDist, 1), 5);
-      zoomClampPan();
-      zoomApply();
-    }
-  } else if (e.touches.length === 1 && zScale > 1) {
-    zTx = panStartTx + (e.touches[0].clientX - panStartX);
-    zTy = panStartTy + (e.touches[0].clientY - panStartY);
-    zoomClampPan();
-    zoomApply();
-  }
-}, { passive:false });
-
-lbEl.addEventListener('touchend', (e) => {
-  if (e.touches.length === 0) {
-    pinchStartDist = 0;
-    if (zScale <= 1.05) zoomReset();
-    else zoomClampPan();
-  }
-});
-
-// ПК: колесо мыши — зум, двойной клик — приближение
-lbEl.addEventListener('wheel', (e) => {
-  e.preventDefault();
-  if (e.deltaY < 0) zScale = Math.min(zScale * 1.15, 5);
-  else zScale = Math.max(zScale / 1.15, 1);
-  zoomClampPan(); zoomApply();
-}, { passive:false });
-lbImg.addEventListener('dblclick', (e) => {
-  e.preventDefault();
-  if (zScale > 1) zoomReset();
-  else { zScale = 2.5; zoomApply(); }
-});
-
-function setTag(t){ tagFilter = (tagFilter === t) ? '' : t; shownCount = PAGE_SIZE; renderTagChips(); renderCards(); }
-
-// Поиск с задержкой: страница не перерисовывается на каждую букву
-let searchTimer = null;
-function onSearch(){
-  clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { shownCount = PAGE_SIZE; renderCards(); }, 150);
-}
-
-// Загрузка с авто-повтором: Render после простоя просыпается не сразу
-async function load(){
-  const url = '/api/posts' + (ADMIN_KEY ? '?key='+encodeURIComponent(ADMIN_KEY) : '');
-  try {
-    const r = await fetch(url);
-    const j = await r.json();
-    if (j.ok) { applyPosts(j); return; }
-    await new Promise(res => setTimeout(res, 2000));
-    const r2 = await fetch(url);
-    const j2 = await r2.json();
-    if (j2.ok) applyPosts(j2);
-  } catch(e){
-    await new Promise(res => setTimeout(res, 2000));
-    try {
-      const r2 = await fetch(url);
-      const j2 = await r2.json();
-      if (j2.ok) applyPosts(j2);
-      else document.getElementById('cards').innerHTML = '<div class="empty">Не удалось загрузить — нажми «🔄 Обновить»</div>';
-    } catch(e2){
-      document.getElementById('cards').innerHTML = '<div class="empty">Сервер проснулся не сразу 😴 Нажми «🔄 Обновить» — со второй попытки загрузится</div>';
-    }
-  }
-}
-function applyPosts(j){
-  POSTS = j.posts;
-  BANNED = j.banned || [];
-  VERIFIED = j.verified || [];
-  let seen = {};
-  try { seen = JSON.parse(localStorage.getItem('rr4_seen') || '{}'); } catch(e) { seen = {}; }
-  let changed = false;
-  POSTS.filter(p => (p.status === 1 || !p.status) && !seen[p.id]).forEach(p => {
-    seen[p.id] = 1; changed = true;
-    fetch('/api/posts/view', { method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ id: p.id }) }).catch(()=>{});
-  });
-  if (changed) { try { localStorage.setItem('rr4_seen', JSON.stringify(seen)); } catch(e){} }
-  renderAdminBar(); renderWaterSelect(); renderTagChips(); renderCards();
-}
-function refresh(){
-  document.getElementById('cards').innerHTML = '<div class="empty">Обновляем...</div>';
-  load();
-  if (IS_ADMIN) {
-    document.getElementById('refreshTime').textContent = 'Обновлено: ' +
-      new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
-  }
-  toast('Обновлено');
-}
-
-// Автообновление раз в минуту и только когда вкладка активна — не грузит лишний трафик
-setInterval(() => {
-  if (document.visibilityState === 'visible') load();
-}, 60000);
-document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') load();
-});
-
-async function mod(id, action){
-  await fetch('/api/posts/moderate', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: ADMIN_KEY, id, action }) });
-  toast(action==='approve' ? 'Опубликовано' : action==='hide' ? 'Скрыто' : action==='restore' ? 'Возвращено' : 'Удалено');
-  load();
-}
-
-async function bulk(action){
-  const names = { approve_all: 'Опубликовать ВСЕ новые и отложенные посты?', delete_pending: 'Удалить ВСЕ новые и отложенные посты?' };
-  if (names[action] && !confirm(names[action])) return;
-  await fetch('/api/posts/bulk', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: ADMIN_KEY, action }) });
-  toast('Готово');
-  load();
-}
-
-async function wipeAll(){
-  if (!confirm('Удалить ВСЕ посты безвозвратно?')) return;
-  if (!confirm('Точно? Это действие необратимо.')) return;
-  await fetch('/api/posts/bulk', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: ADMIN_KEY, action: 'delete_all' }) });
-  toast('Все посты удалены');
-  load();
-}
-
-async function announce(id){
-  const r = await fetch('/api/posts/announce', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: ADMIN_KEY, id }) });
-  const j = await r.json();
-  if (j.ok) toast('Анонс отправлен в чат');
-  else if (j.error === 'no_chat') toast('Не задан GROUP_CHAT_ID на Render');
-  else toast('Не отправилось, попробуй ещё');
-}
-
-async function banAuthor(author){
-  if (!confirm('Забанить автора «'+author+'»?')) return;
-  await fetch('/api/posts/ban', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: ADMIN_KEY, author }) });
-  toast('Автор забанен');
-  load();
-}
-async function unban(author){
-  await fetch('/api/posts/unban', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ key: ADMIN_KEY, author }) });
-  toast('Автор разбанен');
-  load();
-}
-
-// ---- Форма добавления ----
-function openForm(){
-  document.getElementById('fWater').innerHTML = WATERS.map(w=>'<option>'+w+'</option>').join('');
-  F_TAGS = [];
-  renderTagPick('fTags', F_TAGS);
-  document.getElementById('overlay').classList.add('on');
-}
-function closeForm(){ document.getElementById('overlay').classList.remove('on'); }
-
-async function submitPost(){
-  const btn = document.getElementById('saveBtn');
-  btn.disabled = true;
-  const body = {
-    water: document.getElementById('fWater').value,
-    author: document.getElementById('fAuthor').value,
-    trophy: document.getElementById('fTrophy').value,
-    fish: document.getElementById('fFish').value,
-    coords: document.getElementById('fCoords').value,
-    depth: document.getElementById('fDepth').value,
-    clip: document.getElementById('fClip').value,
-    vid: document.getElementById('fVid').value,
-    osnastka: document.getElementById('fOsn').value,
-    hook: document.getElementById('fHook').value,
-    leader: document.getElementById('fLeader').value,
-    bait: document.getElementById('fBait').value,
-    feed: document.getElementById('fFeed').value,
-    text: document.getElementById('fText').value,
-    photos: PHOTOS,
-    thumbs: THUMBS,
-    tags: F_TAGS.slice(),
-    link: document.getElementById('fLink').value
-  };
-  const r = await fetch('/api/posts/add', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-  const j = await r.json();
-  btn.disabled = false;
-  closeForm();
-  PHOTOS = []; THUMBS = [];
-  ['fText','fFish','fTrophy','fCoords','fDepth','fClip','fVid','fOsn','fHook','fLeader','fBait','fFeed','fLink','fAuthor'].forEach(id => document.getElementById(id).value='');
-  renderThumbs();
-  if (j.ok) toast(j.auto ? 'Опубликовано! Проверка не нужна ✅' : 'Отправлено! Админ проверит и опубликует');
-  else if (j.error==='empty') toast('Добавь фото или напиши текст');
-  else if (j.error==='bad_link') toast('Ссылка должна начинаться с https://');
-  else if (j.error==='banned') toast('Ты в чёрном списке — посты не принимаются');
-  else toast('Ошибка, попробуй ещё раз');
-  load();
-}
-
-// ---- Редактирование ----
-// В списке полных фото больше нет — берём пост целиком через /api/posts/detail
-async function openEdit(id){
-  const p = POSTS.find(x => x.id === id);
-  if (!p) return;
-  let full = p;
-  try {
-    const r = await fetch('/api/posts/detail?id=' + id);
-    const j = await r.json();
-    if (j.ok && j.post) full = j.post;
-  } catch(e) {}
-  EDIT_ID = id;
-  document.getElementById('editIdLbl').textContent = '№'+id;
-  document.getElementById('eWater').innerHTML = WATERS.map(w=>'<option'+(w===p.water?' selected':'')+'>'+w+'</option>').join('');
-  document.getElementById('eAuthor').value = full.author || '';
-  document.getElementById('eTrophy').value = full.trophy || '';
-  document.getElementById('eFish').value = full.fish || '';
-  document.getElementById('eCoords').value = full.coords || '';
-  document.getElementById('eDepth').value = full.depth || '';
-  document.getElementById('eClip').value = full.clip || '';
-  document.getElementById('eVid').value = full.vid || '';
-  document.getElementById('eOsn').value = full.osnastka || '';
-  document.getElementById('eHook').value = full.hook || '';
-  document.getElementById('eLeader').value = full.leader || '';
-  document.getElementById('eBait').value = full.bait || '';
-  document.getElementById('eFeed').value = full.feed || '';
-  document.getElementById('eText').value = full.text || full.caption || '';
-  document.getElementById('eLink').value = full.link || '';
-  document.getElementById('ePublishAt').value = '';
-  E_TAGS = parseTags(full.tags);
-  renderTagPick('eTags', E_TAGS);
-  E_PHOTOS = parsePhotos(full.photos);
-  const small = parsePhotos(full.thumbs);
-  if (small.length && small.length === E_PHOTOS.length) {
-    E_THUMBS = small;
-  } else {
-    // Превью нет (старые посты) — делаем их на лету
-    E_THUMBS = [];
-    for (const src of E_PHOTOS) E_THUMBS.push(await thumbFromDataUrl(src));
-  }
-  renderEditThumbs();
-  document.getElementById('editOverlay').classList.add('on');
-}
-function closeEdit(){
-  document.getElementById('editOverlay').classList.remove('on');
-  EDIT_ID = null;
-  E_PHOTOS = [];
-  E_THUMBS = [];
-}
-
-async function saveEdit(){
-  if (!EDIT_ID) return;
-  const pubVal = document.getElementById('ePublishAt').value;
-  const body = {
-    key: ADMIN_KEY,
-    id: EDIT_ID,
-    water: document.getElementById('eWater').value,
-    author: document.getElementById('eAuthor').value,
-    trophy: document.getElementById('eTrophy').value,
-    fish: document.getElementById('eFish').value,
-    coords: document.getElementById('eCoords').value,
-    depth: document.getElementById('eDepth').value,
-    clip: document.getElementById('eClip').value,
-    vid: document.getElementById('eVid').value,
-    osnastka: document.getElementById('eOsn').value,
-    hook: document.getElementById('eHook').value,
-    leader: document.getElementById('eLeader').value,
-    bait: document.getElementById('eBait').value,
-    feed: document.getElementById('eFeed').value,
-    text: document.getElementById('eText').value,
-    tags: E_TAGS.slice(),
-    photos: E_PHOTOS.slice(),
-    thumbs: E_THUMBS.slice(),
-    link: document.getElementById('eLink').value
-  };
-  if (pubVal) body.publishAt = new Date(pubVal).getTime();
-  const r = await fetch('/api/posts/edit', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
-  const j = await r.json();
-  closeEdit();
-  if (j.ok) toast(pubVal ? 'Сохранено, выйдет по расписанию' : 'Пост обновлён');
-  else if (j.error==='bad_link') toast('Ссылка должна начинаться с https://');
-  else toast('Не сохранилось, попробуй ещё');
-  load();
-}
-
-load();
-</script>
-</body>
-</html>
+// Правка рекорда (только админ)
+async function recEdit(i){
+  const r = RECORDS[i];
+  if (!r) return;
+  const fish = prompt('Рыба:', r.fish || '');
+  if (fish === null) return;
+  const kg = prompt('Вес в кг (например 4.2):', r.weight_kg);
+  if (kg === null) return;
+  const author = prompt('Автор:', r.author || '');
+  if (author === null) return;
+  const water = prompt('Водоём:', r.water || '');
+  if (water === null) return;
+  const w = parseFloat(String(kg).replace(',', '.'));
+  if (!fish.trim() || !w || w <= 0) { toast('Заполни рыбу и вес — вес больше нуля'); return; }
+  const resp = await fetch('/api/posts/records/update', { method:'POST',
+    headers:{'Content-Type':'application/json
