@@ -257,6 +257,24 @@ function cleanThumbs(raw) {
   return raw.filter(p => typeof p === 'string' && PHOTO_RE.test(p) && p.length < THUMB_MAX_LEN).slice(0, 5);
 }
 
+// ====== КЭШ ЛЁГКИХ СПИСКОВ ======
+// Бан-лист и проверенные авторы меняются редко — держим их в памяти 60 секунд,
+// чтобы не делать по два лишних запроса к базе на каждое открытие ленты.
+let LIST_CACHE = { verified: [], banned: [], ts: 0 };
+
+async function getListsWithCache() {
+  const now = Date.now();
+  if (LIST_CACHE.ts && now - LIST_CACHE.ts < 60000) return LIST_CACHE;
+  const verified = await getVerifiedAuthors();
+  let banned = [];
+  try {
+    const { data: bl } = await supabase.from('banned_authors').select('author');
+    banned = (bl || []).map(x => x.author);
+  } catch (e) {}
+  LIST_CACHE = { verified: verified, banned: banned, ts: now };
+  return LIST_CACHE;
+}
+
 // ====== РЕКОРДЫ РР4 ======
 function capitalize(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
@@ -634,15 +652,20 @@ function cleanTags(raw) {
   return list.length ? list.join(', ') : null;
 }
 
-// THUMBS: в списке отдаём только лёгкие превью (thumbs) и количество фото.
-// Полные картинки наружу не гоняем — их отдаёт /api/posts/detail.
-// Без water отдаём все опубликованные посты — режим «Все водоёмы» (как раньше).
+// ГЛАВНАЯ ОПТИМИЗАЦИЯ: в списке постов НЕ выбираем колонку photos.
+// Раньше select('*') тащил из базы мегабайты base64-фото при каждом открытии ленты,
+// и только потом они выбрасывались из ответа — отсюда долгая загрузка.
+// Теперь идём только по лёгким полям + thumbs (маленькие превью).
+// Полные фото отдаёт /api/posts/detail при открытии поста.
+const POST_LIST_COLUMNS = 'id,water,author,text,trophy,fish,coords,depth,clip,vid,osnastka,hook,leader,bait,feed,tags,link,status,publish_at,views,created_at,thumbs';
+
+// Без water отдаём все опубликованные посты — режим «Все водоёмы».
 app.get('/api/posts', async (req, res) => {
   const admin = checkAdmin(req);
   const water = String(req.query.water || '').trim();
 
   let q = supabase.from('posts')
-    .select('*')
+    .select(POST_LIST_COLUMNS)
     .order('created_at', { ascending: false })
     .limit(30); // грузим не всю базу, а последние 30 постов
 
@@ -650,20 +673,34 @@ app.get('/api/posts', async (req, res) => {
   if (!admin) q = q.or('status.is.null,status.eq.1');
   const { data } = await q;
 
-  const { data: bl } = await supabase.from('banned_authors').select('author');
-  const banned = (bl || []).map(x => x.author);
-  const verified = await getVerifiedAuthors();
+  const { verified, banned } = await getListsWithCache();
+
+  // Старые посты без превью: дёшево узнаём, есть ли у них фото,
+  // не скачивая сами фото — только id.
+  const noThumbs = (data || []).filter(p => !parseJsonArray(p.thumbs).length).map(p => p.id);
+  let withPhotos = new Set();
+  if (noThumbs.length) {
+    try {
+      const { data: ph } = await supabase.from('posts')
+        .select('id').in('id', noThumbs).not('photos', 'is', null);
+      withPhotos = new Set((ph || []).map(x => x.id));
+    } catch (e) {}
+  }
 
   res.json({
     ok: true,
     posts: (data || []).map(p => {
-      const copy = Object.assign({}, p);
-      delete copy.edit_token;
-      // THUMBS: полные фото в список не отдаём — только счётчик (превью идут в поле thumbs)
-      const phCount = parseJsonArray(p.photos).length;
-      delete copy.photos;
-      copy.photo_count = phCount;
-      return copy;
+      const thumbs = parseJsonArray(p.thumbs);
+      return {
+        id: p.id, water: p.water, author: p.author, text: p.text,
+        trophy: p.trophy, fish: p.fish, coords: p.coords, depth: p.depth,
+        clip: p.clip, vid: p.vid, osnastka: p.osnastka, hook: p.hook,
+        leader: p.leader, bait: p.bait, feed: p.feed,
+        tags: p.tags, link: p.link, status: p.status,
+        publish_at: p.publish_at, views: p.views, created_at: p.created_at,
+        thumbs: thumbs.length ? JSON.stringify(thumbs) : null,
+        has_photos: thumbs.length > 0 || withPhotos.has(p.id)
+      };
     }),
     admin: admin,
     banned: admin ? banned : [],
@@ -671,7 +708,7 @@ app.get('/api/posts', async (req, res) => {
   });
 });
 
-// THUMBS: один пост целиком, с полными фото — при открытии карточки или правке
+// Один пост целиком, с полными фото — при открытии карточки или правке
 app.get('/api/posts/detail', async (req, res) => {
   const id = parseInt(req.query.id, 10);
   if (!id) return res.json({ ok: false });
@@ -688,7 +725,6 @@ app.get('/api/posts/detail', async (req, res) => {
 });
 
 // Список водоёмов с количеством постов (лёгкий запрос без фото и текстов)
-// THUMBS: отдаём ещё и превью — первое мини-фото самого свежего поста водоёма
 app.get('/api/waters', async (req, res) => {
   try {
     const { data } = await supabase
@@ -761,7 +797,6 @@ app.post('/api/posts/add', async (req, res) => {
   const link = String(req.body.link || '').trim();
   let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
   photos = photos.filter(p => PHOTO_RE.test(p) && p.length < 2200000);
-  // THUMBS: лёгкие превью к посту
   const thumbs = cleanThumbs(req.body.thumbs);
 
   if (!water) return res.json({ ok: false, error: 'no_water' });
@@ -774,6 +809,7 @@ app.post('/api/posts/add', async (req, res) => {
   if (bannedRow) return res.json({ ok: false, error: 'banned' });
 
   // Автоодобрение: 3+ опубликованных поста и не в бане -> публикуем сразу
+  // (здесь без кэша — для публикации важна свежесть списка)
   const verified = await getVerifiedAuthors();
   const autoPublish = verified.indexOf(author) >= 0;
 
@@ -784,7 +820,7 @@ app.post('/api/posts/add', async (req, res) => {
     water: water, author: author, text: text,
     trophy: trophy,
     photos: photos.length ? JSON.stringify(photos) : null,
-    thumbs: thumbs.length ? JSON.stringify(thumbs) : null, // THUMBS
+    thumbs: thumbs.length ? JSON.stringify(thumbs) : null,
     fish: fish, coords: coords, depth: depth,
     clip: clip, bait: bait, feed: feed,
     vid: vid, osnastka: osnastka, hook: hook, leader: leader,
@@ -796,6 +832,7 @@ app.post('/api/posts/add', async (req, res) => {
   }).select();
 
   if (!error) {
+    LIST_CACHE.ts = 0; // сброс кэша: новый автор мог стать проверенным
     const post = inserted && inserted[0];
     if (autoPublish) {
       notifyAdmin('✅ Авто-публикация: ' + author + ' (проверенный автор)\nВодоём: ' + water +
@@ -849,7 +886,6 @@ app.post('/api/posts/edit', async (req, res) => {
     let photos = Array.isArray(req.body.photos) ? req.body.photos.slice(0, 5) : [];
     photos = photos.filter(p => PHOTO_RE.test(p) && p.length < 2200000);
     upd.photos = photos.length ? JSON.stringify(photos) : null;
-    // THUMBS: превью обновляем вместе с фото
     const thumbs = cleanThumbs(req.body.thumbs);
     upd.thumbs = thumbs.length ? JSON.stringify(thumbs) : null;
   }
@@ -865,6 +901,7 @@ app.post('/api/posts/edit', async (req, res) => {
 
   // Если правкой автор стал проверенным и пост опубликован — проверим рекорд
   if (!error) {
+    LIST_CACHE.ts = 0;
     const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
     if (p) processPostRecord(p);
   }
@@ -905,7 +942,6 @@ app.post('/api/posts/selfedit', async (req, res) => {
     photos = photos.filter(x => PHOTO_RE.test(x) && x.length < 2200000);
     if (!photos.length) return res.json({ ok: false, error: 'empty' });
     upd.photos = JSON.stringify(photos);
-    // THUMBS: превью обновляем вместе с фото
     const thumbs = cleanThumbs(req.body.thumbs);
     upd.thumbs = thumbs.length ? JSON.stringify(thumbs) : null;
   }
@@ -921,6 +957,7 @@ app.post('/api/posts/moderate', async (req, res) => {
     await supabase.from('posts').update({ status: 1 }).eq('id', id);
     const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
     if (p) processPostRecord(p);
+    LIST_CACHE.ts = 0;
   }
   if (req.body.action === 'hide') await supabase.from('posts').update({ status: 2 }).eq('id', id);
   if (req.body.action === 'restore') await supabase.from('posts').update({ status: 0 }).eq('id', id);
@@ -938,6 +975,7 @@ app.post('/api/posts/bulk', async (req, res) => {
       const { data: p } = await supabase.from('posts').select('*').eq('id', row.id).maybeSingle();
       if (p) processPostRecord(p);
     }
+    LIST_CACHE.ts = 0;
   }
   if (action === 'delete_pending') await supabase.from('posts').delete().in('status', [0, 3]);
   if (action === 'delete_all') await supabase.from('posts').delete().neq('id', 0);
@@ -970,6 +1008,7 @@ app.post('/api/posts/ban', async (req, res) => {
   await supabase.from('banned_authors').upsert({ author: author, created_at: Date.now() });
   // заодно удаляем его посты с проверки
   await supabase.from('posts').delete().eq('status', 0).ilike('author', author);
+  LIST_CACHE.ts = 0;
   res.json({ ok: true });
 });
 
@@ -977,6 +1016,7 @@ app.post('/api/posts/unban', async (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   const author = String(req.body.author || '').trim();
   await supabase.from('banned_authors').delete().eq('author', author);
+  LIST_CACHE.ts = 0;
   res.json({ ok: true });
 });
 
@@ -990,6 +1030,7 @@ async function publishScheduledPosts() {
       console.log('Посты РР4: отложенный пост #' + p.id + ' опубликован по расписанию');
       const { data: full } = await supabase.from('posts').select('*').eq('id', p.id).maybeSingle();
       if (full) processPostRecord(full);
+      LIST_CACHE.ts = 0;
     }
   } catch (e) { /* повторим на следующем проходе */ }
 }
