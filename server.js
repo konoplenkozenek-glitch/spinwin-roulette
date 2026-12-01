@@ -769,6 +769,40 @@ app.get('/api/posts/records', async (req, res) => {
   res.json({ ok: true, records: data || [] });
 });
 
+// Правка рекорда — только админ
+app.post('/api/posts/records/update', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const id = parseInt(req.body.id, 10);
+  if (!id) return res.json({ ok: false });
+
+  const upd = {};
+  if (req.body.fish !== undefined) {
+    const fish = String(req.body.fish).trim().toLowerCase().slice(0, 40);
+    if (!fish) return res.json({ ok: false, error: 'no_fish' });
+    upd.fish = fish;
+  }
+  if (req.body.weight_kg !== undefined) {
+    const w = Math.round(Number(String(req.body.weight_kg).replace(',', '.')) * 100) / 100;
+    if (!w || w <= 0 || w > 300) return res.json({ ok: false, error: 'bad_weight' });
+    upd.weight_kg = w;
+  }
+  if (req.body.author !== undefined) upd.author = String(req.body.author).trim().slice(0, 40) || 'Аноним';
+  if (req.body.water !== undefined) upd.water = String(req.body.water).trim().slice(0, 60) || null;
+  upd.created_at = Date.now(); // считаем правку свежей записью
+
+  const { error } = await supabase.from('records').update(upd).eq('id', id);
+  res.json({ ok: !error });
+});
+
+// Удаление рекорда — только админ
+app.post('/api/posts/records/delete', async (req, res) => {
+  if (!checkAdmin(req)) return res.status(403).json({ ok: false });
+  const id = parseInt(req.body.id, 10);
+  if (!id) return res.json({ ok: false });
+  await supabase.from('records').delete().eq('id', id);
+  res.json({ ok: true });
+});
+
 app.post('/api/posts/view', async (req, res) => {
   const id = parseInt(req.body.id, 10);
   if (!id) return res.json({ ok: false });
