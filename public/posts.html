@@ -169,6 +169,14 @@
   .del-btn { background:#ef4444; color:#fff; }
   .empty { color:#8a7a55; font-size:13px; padding:30px 0; }
 
+  .more-btn {
+    grid-column:1 / -1; margin:6px auto; padding:12px 24px; border:none; border-radius:12px;
+    cursor:pointer; background:linear-gradient(135deg,#FFD700,#FF8C00); color:#000;
+    font-family:'Unbounded',sans-serif; font-size:12px; font-weight:800;
+    text-transform:uppercase; box-shadow:0 0 14px rgba(255,215,0,.35);
+  }
+  .more-btn:active { transform:scale(.95); }
+
   .overlay { position:fixed; inset:0; background:rgba(0,0,0,.75); display:none;
     justify-content:center; align-items:flex-start; padding:30px 14px; z-index:50; overflow-y:auto; }
   .overlay.on { display:flex; }
@@ -304,7 +312,7 @@
 </div>
 
 <div class="controls">
-  <input id="searchQ" placeholder="Поиск: ник, рыба, текст, точка..." oninput="renderCards()">
+  <input id="searchQ" placeholder="Поиск: ник, рыба, текст, точка..." oninput="onSearch()">
   <select id="sortSel" onchange="renderCards()">
     <option value="new">Новые</option>
     <option value="old">Старые</option>
@@ -494,7 +502,14 @@ const TAGS = ['Фидер','Спиннинг','Поплавок','Карпфиш
 const ADMIN_KEY = new URLSearchParams(location.search).get('key') || '';
 const IS_ADMIN = Boolean(ADMIN_KEY);
 let POSTS = [], BANNED = [], VERIFIED = [], RECORDS = [];
-let filter = '', tagFilter = '', PHOTOS = [], EDIT_ID = null, F_TAGS = [], E_TAGS = [], E_PHOTOS = [];
+let filter = '', tagFilter = '';
+let PHOTOS = [], THUMBS = [];       // полные фото для поста + лёгкие превью
+let EDIT_ID = null, F_TAGS = [], E_TAGS = [];
+let E_PHOTOS = [], E_THUMBS = [];   // то же в правке
+
+// Сколько карточек рисуем за раз — остальное по кнопке «Показать ещё»
+const PAGE_SIZE = 30;
+let shownCount = PAGE_SIZE;
 
 function toast(t){ const el=document.getElementById('toast'); el.textContent=t; el.style.display='block'; setTimeout(()=>el.style.display='none',3500); }
 function esc(s){ const d=document.createElement('div'); d.textContent=s||''; return d.innerHTML; }
@@ -506,56 +521,93 @@ function parsePhotos(p){
 }
 function parseTags(t){ return t ? String(t).split(',').map(s=>s.trim()).filter(Boolean) : []; }
 
-function compress(file){
+// Лёгкие превью карточки: сначала thumbs (маленькие), если их нет — полные (старые посты)
+function cardPhotos(p){
+  const t = parsePhotos(p.thumbs);
+  if (t.length) return t;
+  return parsePhotos(p.photos);
+}
+
+// ===== Сжатие фото =====
+// maxSide и quality задаются отдельно: для полного фото 1280/0.75, для превью 320/0.6
+function compress(file, maxSide, quality){
   return new Promise((resolve) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
-      const max = 1280;
+      let w = img.width, h = img.height;
+      if (w > h && w > maxSide) { h = Math.round(h * maxSide / w); w = maxSide; }
+      else if (h >= w && h > maxSide) { w = Math.round(w * maxSide / h); h = maxSide; }
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      c.getContext('2d').drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); resolve(null); };
+    img.src = url;
+  });
+}
+// Превью из уже готового base64 (для правки старых постов, где thumbs нет)
+function thumbFromDataUrl(dataUrl){
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const max = 320;
       let w = img.width, h = img.height;
       if (w > h && w > max) { h = Math.round(h * max / w); w = max; }
       else if (h >= w && h > max) { w = Math.round(w * max / h); h = max; }
       const c = document.createElement('canvas');
       c.width = w; c.height = h;
       c.getContext('2d').drawImage(img, 0, 0, w, h);
-      URL.revokeObjectURL(url);
-      resolve(c.toDataURL('image/jpeg', 0.75));
+      resolve(c.toDataURL('image/jpeg', 0.6));
     };
-    img.src = url;
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
   });
 }
 
-function pickFiles(){
+async function pickFiles(){
   const files = Array.from(document.getElementById('fFiles').files || []);
-  files.slice(0, 5 - PHOTOS.length).forEach(f => {
-    if (PHOTOS.length >= 5) return;
-    compress(f).then(dataUrl => { PHOTOS.push(dataUrl); renderThumbs(); });
-  });
   document.getElementById('fFiles').value = '';
+  for (const f of files) {
+    if (PHOTOS.length >= 5) break;
+    const full = await compress(f, 1280, 0.75);
+    const small = await compress(f, 320, 0.6);
+    if (!full || !small) continue;
+    PHOTOS.push(full);
+    THUMBS.push(small);
+    renderThumbs();
+  }
 }
 function renderThumbs(){
   document.getElementById('thumbs').innerHTML =
-    PHOTOS.map((p, i) => '<div class="th"><img src="'+p+'"><span onclick="removePhoto('+i+')">X</span></div>').join('');
+    THUMBS.map((p, i) => '<div class="th"><img src="'+p+'"><span onclick="removePhoto('+i+')">X</span></div>').join('');
   document.querySelector('#overlay .file-zone').style.opacity = PHOTOS.length >= 5 ? .4 : 1;
 }
-function removePhoto(i){ PHOTOS.splice(i,1); renderThumbs(); }
+function removePhoto(i){ PHOTOS.splice(i,1); THUMBS.splice(i,1); renderThumbs(); }
 
 // ---- Фото в правке поста ----
-function pickEditFiles(){
+async function pickEditFiles(){
   const files = Array.from(document.getElementById('eFiles').files || []);
-  files.slice(0, 5 - E_PHOTOS.length).forEach(f => {
-    if (E_PHOTOS.length >= 5) return;
-    compress(f).then(dataUrl => { E_PHOTOS.push(dataUrl); renderEditThumbs(); });
-  });
   document.getElementById('eFiles').value = '';
+  for (const f of files) {
+    if (E_PHOTOS.length >= 5) break;
+    const full = await compress(f, 1280, 0.75);
+    const small = await compress(f, 320, 0.6);
+    if (!full || !small) continue;
+    E_PHOTOS.push(full);
+    E_THUMBS.push(small);
+    renderEditThumbs();
+  }
 }
 function renderEditThumbs(){
   document.getElementById('ethumbs').innerHTML =
-    E_PHOTOS.map((p, i) => '<div class="th"><img src="'+p+'"><span onclick="removeEditPhoto('+i+')">X</span></div>').join('');
+    E_THUMBS.map((p, i) => '<div class="th"><img src="'+p+'"><span onclick="removeEditPhoto('+i+')">X</span></div>').join('');
   const zone = document.querySelector('#editOverlay .file-zone');
   if (zone) zone.style.opacity = E_PHOTOS.length >= 5 ? .4 : 1;
 }
-function removeEditPhoto(i){ E_PHOTOS.splice(i,1); renderEditThumbs(); }
+function removeEditPhoto(i){ E_PHOTOS.splice(i,1); E_THUMBS.splice(i,1); renderEditThumbs(); }
 
 function toggleTag(pickId, t){
   const arr = pickId === 'fTags' ? F_TAGS : E_TAGS;
@@ -661,16 +713,15 @@ function renderCards(){
     return;
   }
 
-  box.innerHTML = list.map(p => {
-    let photos = parsePhotos(p.photos);
-    if (!photos.length && p.thumbs) {
-      photos = parsePhotos(p.thumbs);
-    }
+  // Показываем порциями — телефон не рисует сотни карточек за раз
+  const visible = list.slice(0, shownCount);
+  let html = visible.map(p => {
+    const photos = cardPhotos(p);
     const tags = parseTags(p.tags);
     const isVer = p.author && VERIFIED.indexOf(p.author) >= 0;
     const gallery = photos.length
       ? '<div class="gallery">'+photos.map((src,i) =>
-          '<img src="'+esc(src)+'" alt="" onclick="showFull('+p.id+','+i+')" loading="lazy">').join('')+'</div>'
+          '<img src="'+esc(src)+'" alt="" loading="lazy" decoding="async" onclick="showFull('+p.id+','+i+')">').join('')+'</div>'
       : '';
     const specs =
       specRow('Трофей', p.trophy, 'trophy') +
@@ -701,6 +752,15 @@ function renderCards(){
       cardBtns(p)+
       '</div>';
   }).join('');
+
+  if (list.length > shownCount) {
+    html += '<button class="more-btn" onclick="showMore()">Показать ещё (' + (list.length - shownCount) + ')</button>';
+  }
+  box.innerHTML = html;
+}
+function showMore(){
+  shownCount += PAGE_SIZE;
+  renderCards();
 }
 
 // ===== Рекорды =====
@@ -738,7 +798,7 @@ function openRecPost(id){
   const p = POSTS.find(x => x.id === id);
   closeRecords();
   if (p) {
-    const photos = parsePhotos(p.photos) || (p.thumbs ? parsePhotos(p.thumbs) : []);
+    const photos = cardPhotos(p);
     if (photos.length) showFull(id, 0);
     else toast('У этого поста нет фото — ищи его в ленте');
   } else {
@@ -753,6 +813,7 @@ async function showFull(id, idx){
   const p = POSTS.find(x => x.id === id);
   if (!p) return;
 
+  // Полные фото тянем отдельным запросом только когда пост реально открыли
   try {
     const r = await fetch('/api/posts/detail?id=' + id);
     const j = await r.json();
@@ -769,7 +830,7 @@ async function showFull(id, idx){
     }
   } catch(e) { }
 
-  const photos = parsePhotos(p.photos) || (p.thumbs ? parsePhotos(p.thumbs) : []);
+  const photos = cardPhotos(p);
   if (!photos.length) { toast('У этого поста нет фото'); return; }
   LB_ID = id; LB_IDX = idx;
   window.FULL_PHOTOS = photos;
@@ -875,8 +936,15 @@ lbEl.addEventListener('touchend', (e) => {
   }
 });
 
-function setFilter(w){ filter = w; renderChips(); renderCards(); }
-function setTag(t){ tagFilter = (tagFilter === t) ? '' : t; renderTagChips(); renderCards(); }
+function setFilter(w){ filter = w; shownCount = PAGE_SIZE; renderChips(); renderCards(); }
+function setTag(t){ tagFilter = (tagFilter === t) ? '' : t; shownCount = PAGE_SIZE; renderTagChips(); renderCards(); }
+
+// Поиск с задержкой: страница не перерисовывается на каждую букву
+let searchTimer = null;
+function onSearch(){
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => { shownCount = PAGE_SIZE; renderCards(); }, 150);
+}
 
 async function load(){
   try {
@@ -905,6 +973,14 @@ function refresh(){
     new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
   toast('Обновлено');
 }
+
+// Автообновление раз в минуту и только когда вкладка активна — не грузит лишний трафик
+setInterval(() => {
+  if (document.visibilityState === 'visible') load();
+}, 60000);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') load();
+});
 
 async function mod(id, action){
   await fetch('/api/posts/moderate', { method:'POST', headers:{'Content-Type':'application/json'},
@@ -982,7 +1058,7 @@ async function submitPost(){
     feed: document.getElementById('fFeed').value,
     text: document.getElementById('fText').value,
     photos: PHOTOS,
-    thumbs: PHOTOS,
+    thumbs: THUMBS,
     tags: F_TAGS.slice(),
     link: document.getElementById('fLink').value
   };
@@ -990,7 +1066,7 @@ async function submitPost(){
   const j = await r.json();
   btn.disabled = false;
   closeForm();
-  PHOTOS = [];
+  PHOTOS = []; THUMBS = [];
   ['fText','fFish','fTrophy','fCoords','fDepth','fClip','fVid','fOsn','fHook','fLeader','fBait','fFeed','fLink','fAuthor'].forEach(id => document.getElementById(id).value='');
   renderThumbs();
   if (j.ok) toast(j.auto ? 'Опубликовано! Проверка не нужна ✅' : 'Отправлено! Админ проверит и опубликует');
@@ -1001,7 +1077,7 @@ async function submitPost(){
 }
 
 // ---- Редактирование ----
-function openEdit(id){
+async function openEdit(id){
   const p = POSTS.find(x => x.id === id);
   if (!p) return;
   EDIT_ID = id;
@@ -1024,9 +1100,15 @@ function openEdit(id){
   document.getElementById('ePublishAt').value = '';
   E_TAGS = parseTags(p.tags);
   renderTagPick('eTags', E_TAGS);
-  let basePhotos = parsePhotos(p.photos);
-  if (!basePhotos.length && p.thumbs) basePhotos = parsePhotos(p.thumbs);
-  E_PHOTOS = basePhotos;
+  E_PHOTOS = parsePhotos(p.photos);
+  let small = parsePhotos(p.thumbs);
+  if (small.length && small.length === E_PHOTOS.length) {
+    E_THUMBS = small;
+  } else {
+    // Превью нет (старые посты) — делаем их на лету
+    E_THUMBS = [];
+    for (const src of E_PHOTOS) E_THUMBS.push(await thumbFromDataUrl(src));
+  }
   renderEditThumbs();
   document.getElementById('editOverlay').classList.add('on');
 }
@@ -1034,6 +1116,7 @@ function closeEdit(){
   document.getElementById('editOverlay').classList.remove('on');
   EDIT_ID = null;
   E_PHOTOS = [];
+  E_THUMBS = [];
 }
 
 async function saveEdit(){
@@ -1058,7 +1141,7 @@ async function saveEdit(){
     text: document.getElementById('eText').value,
     tags: E_TAGS.slice(),
     photos: E_PHOTOS.slice(),
-    thumbs: E_PHOTOS.slice(),
+    thumbs: E_THUMBS.slice(),
     link: document.getElementById('eLink').value
   };
   if (pubVal) body.publishAt = new Date(pubVal).getTime();
@@ -1072,13 +1155,6 @@ async function saveEdit(){
 }
 
 load();
-setInterval(load, 30000);
-
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') lbClose();
-  if (e.key === 'ArrowLeft') lbNav(-1);
-  if (e.key === 'ArrowRight') lbNav(1);
-});
 </script>
 </body>
 </html>
