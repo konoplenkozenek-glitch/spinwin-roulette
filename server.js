@@ -734,7 +734,7 @@ app.get('/api/waters', async (req, res) => {
     const counts = {};
     (data || []).forEach(p => {
       const w = String(p.water || '').trim();
-      if (w) counts[w] = (counts[w] || 0) + 1;
+      if (w) counts[w] = counts[w] + 1;
     });
 
     // Свежие посты с превью — ограниченная выборка, чтобы ответ оставался лёгким
@@ -1155,12 +1155,20 @@ async function maybePostDailyPromo() {
     if (hour < DAILY_PROMO_HOUR) return;
 
     const markerCode = 'DAY-' + dateStr;
-    const { data: marker } = await supabase
-      .from('promos').select('code').eq('code', markerCode).maybeSingle();
-    if (marker) return;
+
+    // Атомарный захват метки: строка вернётся только тому, кто вставил её ПЕРВЫМ.
+    // Второй процесс (или второй срабатыв таймер) получит пустой результат и выйдет.
+    const { data: claimed, error: claimErr } = await supabase
+      .from('promos')
+      .upsert({ code: markerCode, spins: 0 }, { onConflict: 'code', ignoreDuplicates: true })
+      .select();
+    if (claimErr) {
+      console.log('Промокод дня: ошибка захвата метки -> ' + claimErr.message);
+      return;
+    }
+    if (!claimed || !claimed.length) return; // метка уже занята — промокод сегодня уже выпущен
 
     const code = randomPromoCode();
-    await supabase.from('promos').insert({ code: markerCode, spins: 0 });
     await supabase.from('promos').insert({ code: code, spins: 1 });
 
     sendTelegramMessage(GROUP_CHAT_ID,
