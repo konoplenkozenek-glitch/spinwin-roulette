@@ -271,7 +271,7 @@
     font-weight: 600; color: var(--gold); text-align: center; font-size: 12px;
   }
 
-  /* ===== ПОСТЫ РР4 (добавлено) ===== */
+  /* ===== ПОСТЫ РР4 ===== */
   .posts-row { display: flex; justify-content: center; align-items: center; gap: 10px; max-width: 400px; margin: 0 auto 4px; flex-wrap: wrap; }
   .posts-btn {
     display: inline-flex; align-items: center; gap: 6px;
@@ -289,7 +289,7 @@
     50%      { box-shadow: 0 0 18px rgba(255,215,0,.55); }
   }
 
-  /* ===== КНОПКА «ОБЩЕНИЕ» (добавлено) ===== */
+  /* ===== КНОПКА «ОБЩЕНИЕ» ===== */
   .group-btn {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 8px 14px; border-radius: 20px;
@@ -305,8 +305,8 @@
     0%, 100% { box-shadow: 0 0 8px rgba(77,184,255,.3); }
     50%      { box-shadow: 0 0 18px rgba(77,184,255,.55); }
   }
-  
-  /* ===== НОВАЯ КНОПКА ПРИГЛАСИТЬ ===== */
+
+  /* ===== КНОПКА ПРИГЛАСИТЬ ===== */
   .btn-invite {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 8px 14px; border-radius: 20px;
@@ -316,12 +316,25 @@
     box-shadow: 0 0 12px rgba(255,152,0,.35);
     transition: transform .2s, box-shadow .2s;
     animation: inviteGlow 2.2s infinite;
+    cursor: pointer;
   }
   .btn-invite:hover { transform: scale(1.06); box-shadow: 0 0 20px rgba(255,152,0,.55); }
   @keyframes inviteGlow {
     0%, 100% { box-shadow: 0 0 8px rgba(255,152,0,.3); }
     50%      { box-shadow: 0 0 18px rgba(255,152,0,.55); }
   }
+
+  /* ===== МОДАЛКА ПРИГЛАШЕНИЙ ===== */
+  .modal-back { position: fixed; inset: 0; background: rgba(0,0,0,.78); display: none; z-index: 1000; padding: 20px; }
+  .modal-back.show { display: flex; align-items: center; justify-content: center; }
+  .invite-modal { background: #16101d; border-radius: 18px; padding: 20px 18px; max-width: 360px; width: 100%; text-align: center; }
+  .invite-modal h2 { color: #c9a6ff; font-size: 18px; line-height: 1.35; margin-bottom: 10px; }
+  .invite-modal .desc { font-size: 13px; color: #f0e6ff; line-height: 1.5; margin-bottom: 10px; }
+  .invite-modal .desc b { color: #FFD700; }
+  .invite-stats { font-size: 12px; color: #d8c8f0; margin-bottom: 12px; line-height: 1.6; }
+  .ref-link { background: #241a2e; border: 1px solid rgba(255,255,255,.18); border-radius: 10px; padding: 10px; font-size: 11px; word-break: break-all; color: #fff; margin-bottom: 12px; }
+  .inv-btn { display: block; width: 100%; padding: 12px; border-radius: 12px; border: 1px solid rgba(255,255,255,.25); background: #2a2233; color: #fff; font-family: 'Unbounded', sans-serif; font-size: 13px; font-weight: 600; margin-bottom: 8px; cursor: pointer; }
+  .inv-btn.share { background: linear-gradient(135deg, #ff9800, #ff6d00); border: none; color: #fff; font-weight: 800; }
   /* ===== КОНЕЦ ПОСТЫ РР4 ===== */
 </style>
 </head>
@@ -359,7 +372,7 @@
   <!-- ===== КНОПКИ «ОБЩЕНИЕ», «ПРИГЛАСИТЬ» И «ПОСТЫ РР4» ===== -->
   <div class="posts-row">
     <a href="https://t.me/Evgeny_Eduardovich_RR4" class="group-btn" target="_blank">💬 Общение</a>
-    <a href="https://t.me/RR4GoldenLuck_bot?start=ref" class="btn-invite">🎁 Пригласить</a>
+    <a href="#" class="btn-invite" id="inviteBtn">🎁 Пригласить</a>
     <a href="https://78.17.33.202.sslip.io/posts.html" class="posts-btn" target="_blank">🎣 Посты РР4</a>
   </div>
 
@@ -392,10 +405,24 @@
       <li>Нажми «Взорвать!» — выпадет случайный приз из списка.</li>
       <li>Чем больше донат — тем выгоднее: 100 ₽ = 1 взрыв, 300 ₽ = 4, 1000 ₽ = 13!</li>
       <li>Кто донатит до 10 000 ₽ — заполняет шкалу и получает +5 взрывов в подарок!</li>
+      <li>За каждых 5 приглашённых друзей — +2 взрыва! Кнопка «Пригласить» внутри игры.</li>
       <li>Админ иногда кидает в чат промокод — кто первый введёт его здесь, тому +1 взрыв.</li>
     </ul>
     <div class="alert-box">❗ ВАЖНО: в сообщении к донату напиши свой @ник из Telegram. Без него взрывы не зачислятся!</div>
     <div class="alert-box">🔄 После оплаты ЗАКРОЙ и ЗАНОВО открой игру.</div>
+  </div>
+
+  <!-- ===== МОДАЛКА ПРИГЛАШЕНИЙ ===== -->
+  <div class="modal-back" id="inviteModal">
+    <div class="invite-modal">
+      <h2>👥 Пригласи друзей — получай взрывы!</h2>
+      <div class="desc">За каждые <b>5 приглашённых</b> — <b>+2 взрыва 💣</b> в подарок.</div>
+      <div class="invite-stats" id="inviteStats"></div>
+      <div class="ref-link" id="refLink"></div>
+      <button class="inv-btn" onclick="copyRef()">Копировать</button>
+      <button class="inv-btn share" onclick="shareRef()">📤 Поделиться</button>
+      <button class="inv-btn" onclick="closeInvite()">Закрыть</button>
+    </div>
   </div>
 
 <script>
@@ -491,6 +518,9 @@ async function loadMe() {
     renderBalance();
     renderProgress();
     renderRank(j.rank || 0, j.totalPlayers || 0);
+    refInvited = j.invited || 0;
+    refNext = j.refNext || 5;
+    refBonus = j.refBonus || 0;
   }
 }
 
@@ -634,6 +664,43 @@ function spin() {
     }, 1200);
   }, ARM_TIME);
 }
+
+// ===== Приглашения =====
+let refInvited = 0, refNext = 5, refBonus = 0;
+let refLinkCached = '';
+
+function updateInviteStats() {
+  document.getElementById('inviteStats').innerHTML =
+    'Приглашено: ' + refInvited + ' · до следующего бонуса: ' + refNext + ' чел.<br>' +
+    'Получено бонусов: ' + refBonus + ' 💣';
+}
+
+function openInvite() {
+  const me = tg && tg.initDataUnsafe && tg.initDataUnsafe.user ? tg.initDataUnsafe.user : null;
+  if (!me || !me.id) { showMsg('Открой игру через Telegram', 'err'); return; }
+  refLinkCached = 'https://t.me/RR4GoldenLuck_bot?start=ref' + me.id;
+  document.getElementById('refLink').textContent = refLinkCached;
+  updateInviteStats();
+  document.getElementById('inviteModal').classList.add('show');
+}
+function closeInvite() { document.getElementById('inviteModal').classList.remove('show'); }
+
+async function copyRef() {
+  try {
+    await navigator.clipboard.writeText(refLinkCached);
+    showMsg('Ссылка скопирована ✅', 'ok');
+  } catch (e) { showMsg('Не удалось скопировать', 'err'); }
+}
+
+function shareRef() {
+  const text = 'Золотая Удача — крути бомбу и выигрывай призы в Русской Рыбалке 4! 🎁💣';
+  const url = 'https://t.me/share/url?url=' + encodeURIComponent(refLinkCached) + '&text=' + encodeURIComponent(text);
+  if (tg && tg.openTelegramLink) tg.openTelegramLink(url);
+  else window.open(url, '_blank');
+}
+
+const inviteBtn = document.getElementById('inviteBtn');
+if (inviteBtn) inviteBtn.addEventListener('click', (e) => { e.preventDefault(); openInvite(); });
 
 renderPackages();
 renderPrizeList();
