@@ -29,6 +29,8 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
 const DA_CUTOFF_HOURS = 24;
 const DAILY_PROMO_HOUR = 12;
 const VERIFIED_POSTS_COUNT = 3; // сколько опубликованных постов дают статус «проверенный»
+const REF_BATCH = 5;       // за каждых N приглашённых
+const REF_BONUS_SPINS = 2; // сколько взрывов за одну пятёрку
 
 const PACKAGES = [
   { amount: 100,  spins: 1 },
@@ -147,6 +149,9 @@ async function ensureUser(tgUser, chatId) {
       donated: 0,
       tier: 0,
       goal_bonus: 0,
+      invited_by: null,
+      invited_count: 0,
+      ref_paid: 0,
       created_at: Date.now()
     };
     const { error } = await supabase.from('users').insert(u);
@@ -165,10 +170,60 @@ async function saveUser(u) {
     game_nick: u.game_nick,
     username: u.username,
     tier: u.tier || 0,
-    goal_bonus: u.goal_bonus || 0
+    goal_bonus: u.goal_bonus || 0,
+    invited_by: u.invited_by || null,
+    invited_count: Number(u.invited_count) || 0,
+    ref_paid: Number(u.ref_paid) || 0
   }).eq('telegram_id', String(u.telegram_id));
   if (error) console.log('SUPABASE: ошибка сохранения игрока ' + u.telegram_id + ' -> ' + error.message);
   return !error;
+}
+
+// ===== РЕФЕРАЛКА =====
+// Приглашённому ставим invited_by, пригласившему увеличиваем счётчик.
+// За каждую полную пятёрку — +REF_BONUS_SPINS взрывов.
+async function creditReferral(referrer) {
+  referrer.invited_count = Number(referrer.invited_count || 0) + 1;
+  const batchesNow = Math.floor(referrer.invited_count / REF_BATCH);
+  const batchesBefore = Math.floor((referrer.invited_count - 1) / REF_BATCH);
+  let gained = 0;
+  if (batchesNow > batchesBefore) {
+    gained = REF_BONUS_SPINS;
+    referrer.spins = Number(referrer.spins) + gained;
+    referrer.ref_paid = Number(referrer.ref_paid || 0) + gained;
+  }
+  await saveUser(referrer);
+  await grantTier(referrer);
+  return gained;
+}
+
+async function applyReferral(newUser, referrerId, source) {
+  try {
+    if (!newUser || !referrerId) return false;
+    const referrer = await getUser(referrerId);
+    if (!referrer || String(referrer.telegram_id) === String(newUser.telegram_id)) return false;
+
+    await supabase.from('users')
+      .update({ invited_by: String(referrer.telegram_id) })
+      .eq('telegram_id', String(newUser.telegram_id));
+
+    const gained = await creditReferral(referrer);
+    const tillNext = REF_BATCH - (referrer.invited_count % REF_BATCH);
+
+    const okInv = await notifyUser(referrer,
+      '🤝 По твоей ссылке пришёл новый игрок: @' + (newUser.username || newUser.telegram_id) + '!\n' +
+      'Приглашено всего: ' + referrer.invited_count + ' · до следующего бонуса: ' + tillNext + ' чел.' +
+      (gained ? '\n🎉 Бонус за ' + REF_BATCH + ' приглашённых: +' + gained + ' взрыва 💣' : ''));
+    if (!okInv || !isAdminUser(referrer)) {
+      notifyAdmin('🤝 ' + playerLine(referrer) + ' пригласил @' + (newUser.username || newUser.telegram_id) +
+        ' (' + source + ')\nВсего приглашено: ' + referrer.invited_count +
+        (gained ? ' — бонус +' + gained + ' 💣' : ''));
+    }
+    return true;
+  } catch (e) {
+    console.log('Рефералка: ' + e.message);
+    return false;
+  }
 }
 
 function spinsForAmount(amount) {
@@ -258,8 +313,6 @@ function cleanThumbs(raw) {
 }
 
 // ====== КЭШ ЛЁГКИХ СПИСКОВ ======
-// Бан-лист и проверенные авторы меняются редко — держим их в памяти 60 секунд,
-// чтобы не делать по два лишних запроса к базе на каждое открытие ленты.
 let LIST_CACHE = { verified: [], banned: [], ts: 0 };
 
 async function getListsWithCache() {
@@ -280,8 +333,6 @@ function capitalize(s) {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
-// «судак 4.2 кг» -> { fish: 'судак', weight: 4.2 }
-// «карп 4200» -> { fish: 'карп', weight: 4.2 }  (число без единиц > 100 считаем граммами)
 function parseTrophy(trophy) {
   if (!trophy) return null;
   const t = String(trophy).replace(/,/g, '.').toLowerCase();
@@ -290,9 +341,9 @@ function parseTrophy(trophy) {
   let w = parseFloat(m[1]);
   if (!w || w <= 0) return null;
   const unit = m[2] || '';
-  if (/^г/.test(unit)) w = w / 1000;           // граммы -> кг
-  else if (!unit && w > 100) w = w / 1000;      // «4200» без единиц — граммы
-  if (w < 0.01 || w > 300) return null;         // отсев нереалистичных весов
+  if (/^г/.test(unit)) w = w / 1000;
+  else if (!unit && w > 100) w = w / 1000;
+  if (w < 0.01 || w > 300) return null;
   let fish = t.replace(m[0], ' ')
     .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
     .replace(/\s+/g, ' ').trim();
@@ -307,8 +358,6 @@ function recordGroupText(rec) {
     '\n\n📋 Все рекорды: https://spinwin-roulette.onrender.com/posts';
 }
 
-// Проверяет трофей опубликованного поста, обновляет таблицу рекордов
-// и предлагает админу анонс в группу
 async function processPostRecord(p) {
   try {
     if (!p || Number(p.status) !== 1 || !p.trophy) return;
@@ -363,7 +412,6 @@ async function processPostRecord(p) {
 }
 
 // ====== ПРОВЕРЕННЫЕ АВТОРЫ ======
-// Автор с VERIFIED_POSTS_COUNT+ опубликованными постами и не в бане
 async function getVerifiedAuthors() {
   try {
     const { data: pub } = await supabase.from('posts').select('author').eq('status', 1);
@@ -384,7 +432,24 @@ async function getVerifiedAuthors() {
 app.post('/api/me', async (req, res) => {
   const tgUser = verifyInitData(req.body.initData);
   if (!tgUser) return res.json({ ok: false, error: 'auth' });
-  const u = await ensureUser(tgUser, null);
+
+  let startParam = '';
+  try {
+    startParam = new URLSearchParams(req.body.initData || '').get('start_param') || '';
+  } catch (e) {}
+
+  const existed = await getUser(tgUser.id); // был ли игрок до этого входа
+  let u = await ensureUser(tgUser, null);
+
+  // РЕФЕРАЛКА: вход в мини-апп по ссылке ?startapp=ref<id>
+  const refM = String(startParam).match(/^ref(\d+)/);
+  if (refM && refM[1] && !existed) {
+    const fresh = await getUser(tgUser.id);
+    if (fresh) {
+      await applyReferral(fresh, refM[1], 'мини-апп');
+      u = await getUser(tgUser.id) || u;
+    }
+  }
 
   if (req.body.gameNick) {
     u.game_nick = String(req.body.gameNick).slice(0, 40);
@@ -398,6 +463,8 @@ app.post('/api/me', async (req, res) => {
     .from('users').select('telegram_id', { count: 'exact', head: true })
     .gt('donated', 0);
 
+  const invited = Number(u.invited_count) || 0;
+
   res.json({
     ok: true,
     spins: Number(u.spins),
@@ -406,7 +473,10 @@ app.post('/api/me', async (req, res) => {
     tier: TIERS[Number(u.tier) || 0] ? TIERS[Number(u.tier) || 0].name : 'Новичок',
     rank: (above || 0) + 1,
     totalPlayers: total || 0,
-    hasChat: Boolean(u.chat_id)
+    hasChat: Boolean(u.chat_id),
+    invited: invited,
+    refNext: REF_BATCH - (invited % REF_BATCH),
+    refBonus: Number(u.ref_paid) || 0
   });
 });
 
@@ -509,6 +579,13 @@ app.get('/api/admin/data', async (req, res) => {
   const totalDonated = (users || []).reduce((s, u) => s + Number(u.donated || 0), 0);
   const totalSpins = (users || []).reduce((s, u) => s + Number(u.spins || 0), 0);
 
+  const nameById = {};
+  (users || []).forEach(x => { nameById[String(x.telegram_id)] = x.username || x.telegram_id; });
+  const referrals = (users || []).filter(x => x.invited_by).map(x => ({
+    invited: x.username || x.telegram_id,
+    by: nameById[String(x.invited_by)] || x.invited_by
+  }));
+
   res.json({
     ok: true,
     users: (users || []).map(u => ({
@@ -516,12 +593,15 @@ app.get('/api/admin/data', async (req, res) => {
       spins: u.spins, donated: u.donated,
       tier: Number(u.tier) || 0, tierName: TIERS[Number(u.tier) || 0] ? TIERS[Number(u.tier) || 0].name : 'Новичок',
       goal_bonus: u.goal_bonus,
-      chat_id: u.chat_id, hasChat: Boolean(u.chat_id)
+      chat_id: u.chat_id, hasChat: Boolean(u.chat_id),
+      invited_count: Number(u.invited_count) || 0,
+      ref_paid: Number(u.ref_paid) || 0
     })),
     unrecognized: unrecognized || [],
     lastDonation: (lastDonation && lastDonation[0]) || null,
     wins: wins || [],
     promos: promos,
+    referrals: referrals,
     totalDonated: totalDonated,
     totalSpins: totalSpins,
     totalWins: (wins || []).length
@@ -652,14 +732,8 @@ function cleanTags(raw) {
   return list.length ? list.join(', ') : null;
 }
 
-// ГЛАВНАЯ ОПТИМИЗАЦИЯ: в списке постов НЕ выбираем колонку photos.
-// Раньше select('*') тащил из базы мегабайты base64-фото при каждом открытии ленты,
-// и только потом они выбрасывались из ответа — отсюда долгая загрузка.
-// Теперь идём только по лёгким полям + thumbs (маленькие превью).
-// Полные фото отдаёт /api/posts/detail при открытии поста.
 const POST_LIST_COLUMNS = 'id,water,author,text,trophy,fish,coords,depth,clip,vid,osnastka,hook,leader,bait,feed,tags,link,status,publish_at,views,created_at,thumbs';
 
-// Без water отдаём все опубликованные посты — режим «Все водоёмы».
 app.get('/api/posts', async (req, res) => {
   const admin = checkAdmin(req);
   const water = String(req.query.water || '').trim();
@@ -667,7 +741,7 @@ app.get('/api/posts', async (req, res) => {
   let q = supabase.from('posts')
     .select(POST_LIST_COLUMNS)
     .order('created_at', { ascending: false })
-    .limit(30); // грузим не всю базу, а последние 30 постов
+    .limit(30);
 
   if (water) q = q.eq('water', water);
   if (!admin) q = q.or('status.is.null,status.eq.1');
@@ -675,8 +749,6 @@ app.get('/api/posts', async (req, res) => {
 
   const { verified, banned } = await getListsWithCache();
 
-  // Старые посты без превью: дёшево узнаём, есть ли у них фото,
-  // не скачивая сами фото — только id.
   const noThumbs = (data || []).filter(p => !parseJsonArray(p.thumbs).length).map(p => p.id);
   let withPhotos = new Set();
   if (noThumbs.length) {
@@ -708,14 +780,12 @@ app.get('/api/posts', async (req, res) => {
   });
 });
 
-// Один пост целиком, с полными фото — при открытии карточки или правке
 app.get('/api/posts/detail', async (req, res) => {
   const id = parseInt(req.query.id, 10);
   if (!id) return res.json({ ok: false });
   const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
   if (!p) return res.json({ ok: false });
   const isAdm = checkAdmin(req);
-  // Неопубликованные посты видит только админ
   if (!isAdm && !(Number(p.status) === 1 || p.status === null)) {
     return res.json({ ok: false, error: 'hidden' });
   }
@@ -724,7 +794,6 @@ app.get('/api/posts/detail', async (req, res) => {
   res.json({ ok: true, post: out });
 });
 
-// Список водоёмов с количеством постов (лёгкий запрос без фото и текстов)
 app.get('/api/waters', async (req, res) => {
   try {
     const { data } = await supabase
@@ -737,7 +806,6 @@ app.get('/api/waters', async (req, res) => {
       if (w) counts[w] = counts[w] + 1;
     });
 
-    // Свежие посты с превью — ограниченная выборка, чтобы ответ оставался лёгким
     const { data: fresh } = await supabase
       .from('posts')
       .select('water, thumbs')
@@ -769,7 +837,6 @@ app.get('/api/posts/records', async (req, res) => {
   res.json({ ok: true, records: data || [] });
 });
 
-// Правка рекорда — только админ
 app.post('/api/posts/records/update', async (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   const id = parseInt(req.body.id, 10);
@@ -788,13 +855,12 @@ app.post('/api/posts/records/update', async (req, res) => {
   }
   if (req.body.author !== undefined) upd.author = String(req.body.author).trim().slice(0, 40) || 'Аноним';
   if (req.body.water !== undefined) upd.water = String(req.body.water).trim().slice(0, 60) || null;
-  upd.created_at = Date.now(); // считаем правку свежей записью
+  upd.created_at = Date.now();
 
   const { error } = await supabase.from('records').update(upd).eq('id', id);
   res.json({ ok: !error });
 });
 
-// Удаление рекорда — только админ
 app.post('/api/posts/records/delete', async (req, res) => {
   if (!checkAdmin(req)) return res.status(403).json({ ok: false });
   const id = parseInt(req.body.id, 10);
@@ -837,17 +903,13 @@ app.post('/api/posts/add', async (req, res) => {
   if (!text && !photos.length) return res.json({ ok: false, error: 'empty' });
   if (link && !/^https?:\/\//.test(link)) return res.json({ ok: false, error: 'bad_link' });
 
-  // Чёрный список авторов
   const { data: bannedRow } = await supabase
     .from('banned_authors').select('author').ilike('author', author).maybeSingle();
   if (bannedRow) return res.json({ ok: false, error: 'banned' });
 
-  // Автоодобрение: 3+ опубликованных поста и не в бане -> публикуем сразу
-  // (здесь без кэша — для публикации важна свежесть списка)
   const verified = await getVerifiedAuthors();
   const autoPublish = verified.indexOf(author) >= 0;
 
-  // Секретный ключ правки — выдаётся автору поста
   const editToken = crypto.randomBytes(12).toString('hex');
 
   const { data: inserted, error } = await supabase.from('posts').insert({
@@ -866,7 +928,7 @@ app.post('/api/posts/add', async (req, res) => {
   }).select();
 
   if (!error) {
-    LIST_CACHE.ts = 0; // сброс кэша: новый автор мог стать проверенным
+    LIST_CACHE.ts = 0;
     const post = inserted && inserted[0];
     if (autoPublish) {
       notifyAdmin('✅ Авто-публикация: ' + author + ' (проверенный автор)\nВодоём: ' + water +
@@ -927,13 +989,12 @@ app.post('/api/posts/edit', async (req, res) => {
     const ts = parseInt(req.body.publishAt, 10) || 0;
     if (ts > Date.now()) {
       upd.publish_at = ts;
-      upd.status = 3; // отложенный
+      upd.status = 3;
     }
   }
 
   const { error } = await supabase.from('posts').update(upd).eq('id', id);
 
-  // Если правкой автор стал проверенным и пост опубликован — проверим рекорд
   if (!error) {
     LIST_CACHE.ts = 0;
     const { data: p } = await supabase.from('posts').select('*').eq('id', id).maybeSingle();
@@ -942,7 +1003,6 @@ app.post('/api/posts/edit', async (req, res) => {
   res.json({ ok: !error });
 });
 
-// Правка поста самим автором по секретному токену
 app.post('/api/posts/selfedit', async (req, res) => {
   const id = parseInt(req.body.id, 10);
   const token = String(req.body.token || '').trim();
@@ -1040,7 +1100,6 @@ app.post('/api/posts/ban', async (req, res) => {
   const author = String(req.body.author || '').trim().slice(0, 40);
   if (!author || author === 'Аноним') return res.json({ ok: false, error: 'bad_author' });
   await supabase.from('banned_authors').upsert({ author: author, created_at: Date.now() });
-  // заодно удаляем его посты с проверки
   await supabase.from('posts').delete().eq('status', 0).ilike('author', author);
   LIST_CACHE.ts = 0;
   res.json({ ok: true });
@@ -1075,7 +1134,6 @@ publishScheduledPosts();
 let tgOffset = 0;
 let getUpdatesBroken = false;
 
-// Обработка кнопок «Опубликовать в группу / Не надо» под анонсом рекорда
 async function handleRecordCallback(cb) {
   try {
     const data = String(cb.data || '');
@@ -1137,7 +1195,16 @@ async function pollBotUpdates() {
       if (msg.chat.type === 'private' && msg.from) {
         console.log('TG: личное сообщение от "' + (msg.from.username || msg.from.first_name || '?') +
           '", chat_id = ' + msg.chat.id + ' (если это ты — вставь это число в ADMIN_CHAT_ID)');
+
+        const existed = await getUser(msg.from.id); // был ли игрок ДО этого запуска
         await ensureUser(msg.from, String(msg.chat.id));
+
+        // РЕФЕРАЛКА: /start ref<id пригласившего>
+        const refMatch = String(msg.text || '').match(/^\/start(?:\s+(?:ref|REF)(\d+))?/);
+        if (refMatch && refMatch[1] && !existed) {
+          const fresh = await getUser(msg.from.id);
+          if (fresh) await applyReferral(fresh, refMatch[1], 'ссылка бота');
+        }
       }
     }
   } catch (e) { /* повторим позже */ }
@@ -1156,8 +1223,6 @@ async function maybePostDailyPromo() {
 
     const markerCode = 'DAY-' + dateStr;
 
-    // Атомарный захват метки: строка вернётся только тому, кто вставил её ПЕРВЫМ.
-    // Второй процесс (или второй срабатыв таймер) получит пустой результат и выйдет.
     const { data: claimed, error: claimErr } = await supabase
       .from('promos')
       .upsert({ code: markerCode, spins: 0 }, { onConflict: 'code', ignoreDuplicates: true })
@@ -1351,6 +1416,8 @@ input,textarea{background:#1a1a1a;color:#eee;border:1px solid #444;border-radius
   <button onclick="generatePromo()">🎲 Сгенерировать</button>
 </div><br>
 <div id="promos">—</div>
+<h2>🤝 Приглашения</h2>
+<div id="referrals">—</div>
 <h2>📣 Рассылка</h2>
 <div class="row" style="flex-direction:column;align-items:stretch;max-width:600px">
   <textarea id="bcText" rows="3" placeholder="Текст сообщения всем игрокам"></textarea>
@@ -1445,6 +1512,11 @@ async function load(){
           '<button class="gray" onclick="delPromo(\\'' + p.code + '\\')">✕</button></td></tr>';
       }).join('') + '</table>'
     : 'Нет промокодов';
+
+  document.getElementById('referrals').innerHTML = j.referrals.length
+    ? '<table><tr><th>Игрок</th><th>Пригласил</th></tr>' +
+      j.referrals.map(rr => '<tr><td>@' + rr.invited + '</td><td>@' + rr.by + '</td></tr>').join('') + '</table>'
+    : 'Пока никто никого не приглашал';
 }
 
 function renderUsers(){
@@ -1454,7 +1526,7 @@ function renderUsers(){
     (u.game_nick || '').toLowerCase().indexOf(q) >= 0 ||
     String(u.telegram_id).indexOf(q) >= 0);
   document.getElementById('users').innerHTML = list.length
-    ? '<table><tr><th>Ник TG</th><th>Ник в игре</th><th>🔔</th><th>Титул</th><th>Прогресс до след. титула</th><th>Взрывы</th><th>Донат</th><th>Корректировка</th></tr>' +
+    ? '<table><tr><th>Ник TG</th><th>Ник в игре</th><th>🔔</th><th>Титул</th><th>Прогресс до след. титула</th><th>Взрывы</th><th>Донат</th><th>Приглашено</th><th>Бонусы</th><th>Корректировка</th></tr>' +
       list.map(u => {
         const d = Number(u.donated) || 0;
         const tIdx = Number(u.tier) || 0;
@@ -1477,6 +1549,8 @@ function renderUsers(){
           '<span class="mini-num">' + lbl + '</span></div></td>' +
           '<td><input id="sp' + u.telegram_id + '" type="number" value="' + u.spins + '" style="width:55px"></td>' +
           '<td><input id="dn' + u.telegram_id + '" type="number" value="' + u.donated + '" style="width:70px"></td>' +
+          '<td>' + (u.invited_count || 0) + ' чел.</td>' +
+          '<td>+' + (u.ref_paid || 0) + ' 💣</td>' +
           '<td>' +
           '<button onclick="saveUser(\\'' + u.telegram_id + '\\')">Сохранить</button> ' +
           '<button onclick="addSpins(\\'' + u.telegram_id + '\\')">+1</button></td></tr>';
